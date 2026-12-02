@@ -1,0 +1,16 @@
+# Constrained-capacity experiment — rate schedule (shared by EU / US / GLOBAL).
+# Baseline 20 ev/s per source (set in the ini). TWO spikes to 50 ev/s, staggered, one per heavy client.
+# Format: <node>[<index>]  <sim_time_s>  <rate_ev_per_s>
+#   Client A sources = pi3Bs[0,1,2] ; Client B sources = pi3Bs[3,4,5] ; Client C = pi3Bs[6,7]
+#
+# Spike 1 (t=300): Client A 20 -> 50  → agg_A saturates its 1-core gateway → optimizer re-places it.
+# Spike 2 (t=800): Client B 20 -> 50  → agg_B saturates its 1-core gateway → optimizer re-places it.
+# (~50 ev/s, lower than the 80 ev/s edge spike; sustained, no return — the re-placement must hold.)
+
+pi3Bs[0]   300   50
+pi3Bs[1]   300   50
+pi3Bs[2]   300   50
+
+pi3Bs[3]   800   50
+pi3Bs[4]   800   50
+pi3Bs[5]   800   50

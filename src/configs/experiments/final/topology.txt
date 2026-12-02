@@ -1,0 +1,20 @@
+# Final Experiment Set — shared application topology (all three networks).
+# 2-level aggregation DAG per client: so_X1, so_X2 -> preAgg_X (edge, reduces) -> agg_X (transit) -> si_X
+# Format: sender  receiver  selectivity   (selectivity is the SENDER operator's output/input ratio)
+#
+# preAgg_X carries the 2:1 reduction (selectivity 0.5); agg_X is pass-through (1).
+
+so_A1     preAgg_A  1
+so_A2     preAgg_A  1
+preAgg_A  agg_A     0.5
+agg_A     si_A      1
+
+so_B1     preAgg_B  1
+so_B2     preAgg_B  1
+preAgg_B  agg_B     0.5
+agg_B     si_B      1
+
+so_C1     preAgg_C  1
+so_C2     preAgg_C  1
+preAgg_C  agg_C     0.5
+agg_C     si_C      1

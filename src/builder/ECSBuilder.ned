@@ -34,5 +34,14 @@ simple ECSBuilder
         // Optimizer connects once and reads newline-delimited JSON (TRIGGER_REPORT / GLOBAL_SNAPSHOT).
         // Set to 0 to disable (reports go to stdout only).
         int tcpReportPort = default(9998);
+        // Optional path to a rate schedule file that changes source event rates at
+        // configured simulation times.  Format: one entry per line —
+        //   <node>[<index>]  <sim_time_s>  <rate_ev_per_s>
+        // Lines starting with '#' are comments.  Leave empty (default) to use the
+        // fixedSourceEventRate ini parameters unchanged — no behaviour change.
+        string rateScheduleFile = default("");
+        // Interval (seconds) between GLOBAL_SNAPSHOT emissions to the optimizer.
+        // Default matches the offline experiment cadence; override per-config in omnetpp.ini.
+        double snapshotInterval @unit(s) = default(10s);
 }
 

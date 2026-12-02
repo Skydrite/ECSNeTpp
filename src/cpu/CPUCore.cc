@@ -46,9 +46,17 @@ void CPUCore::initialize() {
 }
 
 omnetpp::SimTime CPUCore::calculateDelay(bool isProcessingDelayInCpuCycles, double processingDelay, long threads) {
-    // * normal(1, 0.02)
+    // `threads` is the number of in-flight events INCLUDING the one we are
+    // about to schedule. With FCFS pop ordering on independent timers, this
+    // makes the head-of-queue event's wall-clock service time match
+    // (queue_position) × base — i.e., the system behaves like FCFS M/G/1
+    // with parallelism = threadsPerCore.
     if (!isProcessingDelayInCpuCycles) {
-        return omnetpp::SimTime(processingDelay * parallelisationFactor / (totalCores * 1000000000));    // convert processing delay to seconds from nanoseconds
+        double base = processingDelay * parallelisationFactor / (totalCores * 1000000000);    // ns → s
+        long  effective = (threads > 0) ? threads : 1;
+        double scale = (threadsPerCore > 0) ? (double)effective / threadsPerCore : 1.0;
+        if (scale < 1.0) scale = 1.0;  // single event on multi-thread CPU does not run faster than base
+        return omnetpp::SimTime(base * scale);
     }
     delay = 0;
     double cyclesPerEvent = processingDelay;
@@ -86,7 +94,14 @@ void CPUCore::handleMessage(cMessage *msg) {
         double processingDelay = msgToProcess->getProcessingDelayPerEvent();
 //        double cyclesPerEvent = msgToProcess->getCyclesPerEvent();
         int senderModuleId = msgToProcess->getSenderModuleId();
-        const omnetpp::SimTime delay = calculateDelay(isProcessingDelayInCpuCycles, processingDelay, processingQueueMap.size());
+        // Aggregate in-flight events across all senderModuleId queues so that
+        // calculateDelay sees the true contention level. processingQueueMap.size()
+        // (number of sender keys) under-counts because chain topologies funnel
+        // all events through a single supervisor → one effective sender ID at
+        // the CPU regardless of upstream source count.
+        long inflightBefore = 0;
+        for (auto& kv : processingQueueMap) inflightBefore += kv.second.getLength();
+        const omnetpp::SimTime delay = calculateDelay(isProcessingDelayInCpuCycles, processingDelay, inflightBefore + 1);
 //        msgToProcess->setProcessingDelay(msgToProcess->getProcessingDelay() + delay.dbl());
         processingQueueMap[senderModuleId].insert(msgToProcess);
         cMessage *timerMsg = new cMessage();

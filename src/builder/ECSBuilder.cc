@@ -21,6 +21,8 @@
 #include <set>
 #include <vector>
 #include <string.h>
+#include <ctime>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
@@ -96,17 +98,21 @@ std::string ECSBuilder::generateReplicaPlacement(const char* originalFile) {
     if (origDoc.LoadFile(originalFile) != XML_SUCCESS)
         throw cRuntimeError("Cannot read placement file: %s", originalFile);
 
-    // --- Build operator→downstream-categories map from topology file ---
-    // Key: sender category  Value: set of categories it forwards to
+    // --- Build operator→downstream- and →upstream-categories maps from topology ---
+    // downstreamOf[sender]   = categories it forwards to
+    // upstreamOf[receiver]   = categories that forward into it
     std::map<std::string, std::set<std::string>> downstreamOf;
+    std::map<std::string, std::set<std::string>> upstreamOf;
     {
         std::fstream topoFile(par("dspTopologyFile").stringValue(), std::ios::in);
         std::string line;
         while (std::getline(topoFile, line)) {
             if (line.empty() || line[0] == '#') continue;
             std::vector<std::string> tok = cStringTokenizer(line.c_str()).asVector();
-            if (tok.size() >= 2)
+            if (tok.size() >= 2) {
                 downstreamOf[tok[0]].insert(tok[1]);
+                upstreamOf[tok[1]].insert(tok[0]);
+            }
         }
     }
 
@@ -175,13 +181,28 @@ std::string ECSBuilder::generateReplicaPlacement(const char* originalFile) {
             if (catEl)  cat  = catEl->GetText();
 
             if (strcmp(type, OP_TYPE) == 0) {
-                // Record template and active slots for this category.
+                // Record template for second-pass replica generation.
                 opTaskTemplate[cat] = srcTask;
-                for (int i = idxFrom; i <= idxTo; i++)
-                    opActiveSlots[cat].push_back({devName, i});
 
-                // Inject <active>true</active> into the cloned task.
-                if (dstTask) {
+                // Respect any user-declared <active> tag in the source XML.
+                // A task marked <active>false</active> is a user-declared dormant
+                // replica and must not be counted as an active slot, nor have its
+                // active tag overwritten in the expanded XML.
+                bool isActiveOperator = true;
+                const XMLElement* activeTagSrc = srcTask->FirstChildElement("active");
+                if (activeTagSrc && activeTagSrc->GetText()) {
+                    std::string av = activeTagSrc->GetText();
+                    isActiveOperator = (av != "false" && av != "0");
+                }
+
+                if (isActiveOperator) {
+                    for (int i = idxFrom; i <= idxTo; i++)
+                        opActiveSlots[cat].push_back({devName, i});
+                }
+
+                // Only inject <active>true</active> when no <active> tag exists;
+                // preserve user-declared flags (whether true or false).
+                if (dstTask && !dstTask->FirstChildElement("active")) {
                     XMLElement* activeEl = outDoc.NewElement("active");
                     activeEl->SetText("true");
                     dstTask->InsertEndChild(activeEl);
@@ -221,21 +242,28 @@ std::string ECSBuilder::generateReplicaPlacement(const char* originalFile) {
             }
             if (alreadyUsed) continue;
 
-            // Skip slots that host any downstream task of this operator category.
-            // Placing a replica co-located with its downstream task inserts it as
-            // an unintended relay in the original routing path.
-            bool hasDownstream = false;
+            // Skip slots that host any task topologically connected to this
+            // operator category — downstream OR upstream. A replica co-located
+            // with its downstream task becomes an unintended relay; a replica
+            // co-located with an upstream task (e.g. its source) gets wired to
+            // that task locally by ECSBuilder's same-node connection pass, which
+            // silently hijacks the upstream's traffic away from the active
+            // instance on the network path (dormancy only blocks network
+            // routing, not the local wire).
+            bool hasConnectedTask = false;
             std::string slotKey = slot.name + "_" + std::to_string(slot.idx);
-            auto dsIt = downstreamOf.find(cat);
-            if (dsIt != downstreamOf.end()) {
-                auto ncIt = nodeCategories.find(slotKey);
-                if (ncIt != nodeCategories.end()) {
-                    for (const auto& dc : dsIt->second) {
-                        if (ncIt->second.count(dc)) { hasDownstream = true; break; }
-                    }
-                }
+            auto ncIt = nodeCategories.find(slotKey);
+            if (ncIt != nodeCategories.end()) {
+                auto anyHosted = [&](const std::map<std::string, std::set<std::string>>& rel) {
+                    auto it = rel.find(cat);
+                    if (it == rel.end()) return false;
+                    for (const auto& c : it->second)
+                        if (ncIt->second.count(c)) return true;
+                    return false;
+                };
+                hasConnectedTask = anyHosted(downstreamOf) || anyHosted(upstreamOf);
             }
-            if (hasDownstream) continue;
+            if (hasConnectedTask) continue;
 
             // Build a new <device> block for this replica.
             XMLElement* repDevice = outDoc.NewElement("device");
@@ -268,6 +296,16 @@ std::string ECSBuilder::generateReplicaPlacement(const char* originalFile) {
             outRoot->InsertEndChild(repDevice);
 
             replicasAdded++;
+        }
+
+        if (replicasAdded < maxNewReplicas) {
+            EV_WARN << "[ECSBuilder] Replica generator could not place all requested "
+                    << "replicas for operator '" << cat << "': requested "
+                    << maxNewReplicas << " additional, placed " << replicasAdded
+                    << ". No legal slot remained (every free node hosts a task "
+                    << "topologically connected to '" << cat << "', or all nodes "
+                    << "are occupied). Add transit/cloud capacity or lower "
+                    << "replicasPerOperator to silence this.\n";
         }
     }
 
@@ -310,6 +348,26 @@ void ECSBuilder::initialize() {
     // will implicitly initialize modules created *during* initialization, or this needs
     // to be done manually.
     scheduleAt(simTime() + 1, new cMessage());
+
+    SNAPSHOT_INTERVAL_S = par("snapshotInterval").doubleValue();
+
+    // Open window_summary.jsonl — one file per run, named <timestamp>_<config>_window_summary.jsonl
+    {
+        mkdir("results", 0755);  // create results/ if it doesn't exist (no-op if already there)
+        char tsBuf[32];
+        time_t now = time(nullptr);
+        strftime(tsBuf, sizeof(tsBuf), "%Y%m%d_%H%M%S", localtime(&now));
+        std::string configName = getEnvir()->getConfigEx()->getActiveConfigName();
+        std::string summaryPath = std::string("results/") + tsBuf + "_" + configName + "_window_summary.jsonl";
+        summaryFile.open(summaryPath, std::ios::out | std::ios::trunc);
+        if (!summaryFile.is_open())
+            EV_WARN << "[WINDOW_SUMMARY] Could not open " << summaryPath << " — live summary disabled.\n";
+        else
+            std::cout << "[WINDOW_SUMMARY] Writing live summary to " << summaryPath << "\n";
+    }
+
+    // Load optional rate schedule (no-op if rateScheduleFile is empty).
+    loadRateSchedule();
 }
 
 void ECSBuilder::handleMessage(cMessage *msg) {
@@ -353,13 +411,14 @@ void ECSBuilder::handleMessage(cMessage *msg) {
         return;
     }
 
-    // TODO: replace with optimizer signal — uncomment to re-enable hardcoded split
-    // if (msg == splitTriggerMsg) {
-    //     activateFirstReplica("inflateOp");
-    //     delete msg;
-    //     splitTriggerMsg = nullptr;
-    //     return;
-    // }
+    // Rate schedule — apply a source rate change at a configured simulation time.
+    if (strcmp(msg->getName(), "rateChange") == 0) {
+        int idx = msg->getKind();
+        applyRateChange(rateSchedule[idx]);
+        rateChangeMsgs[idx] = nullptr;  // mark delivered so finish() skips it
+        delete msg;
+        return;
+    }
 
     delete msg;
     executeAllocationPlan(getParentModule());
@@ -546,8 +605,13 @@ void ECSBuilder::executeAllocationPlan(cModule *parent) {
                 if (taskIsActive) {
                     staskCategoryToParentMap[staskCategory].push_back(_parentName);
                     categoryActiveNodePath[staskCategory] = _parentName;
+                    allActiveNodePaths[staskCategory].push_back(_parentName);
                 } else {
                     inactiveReplicaNodePaths[staskCategory].push_back(_parentName);
+                }
+                // Register for STARTUP_MANIFEST (operators only — sources/sinks are never replicated)
+                if (strncmp(STREAMING_OPERATOR_NAME, staskType, strlen(STREAMING_OPERATOR_NAME)) == 0) {
+                    instanceRegistry[staskCategory].push_back({std::string(staskName), _parentName, taskIsActive});
                 }
             }
 
@@ -756,30 +820,60 @@ void ECSBuilder::executeAllocationPlan(cModule *parent) {
         }
     }
 
-    // TODO: replace with optimizer signal — uncomment to re-enable hardcoded split
-    // if (!inactiveReplicaNodePaths.empty()) {
-    //     splitTriggerMsg = new cMessage("splitTrigger");
-    //     scheduleAt(SimTime(25), splitTriggerMsg);
-    //     std::cout << "[ECSBuilder] Hardcoded split trigger scheduled at t=25s (TODO: remove)" << endl;
-    // }
-
-    // Collect sink module pointers and wire up the report emitter callback.
+    // Collect sink and operator module pointers; wire up callbacks.
     for (it = allocationMap.begin(); it != allocationMap.end(); ++it) {
         for (cModule* mod : it->second) {
             if (StreamingSink* sink = dynamic_cast<StreamingSink*>(mod)) {
                 sinkModules.push_back(sink);
                 sink->reportEmitter = [this](const std::string& json) { emitToClient(json); };
+                sink->windowSummaryCallback = [this](const StreamingSink::WindowSummaryData& d,
+                                                     double simTimeSec, double windowStartSec) {
+                    onSinkWindowReport(d, simTimeSec, windowStartSec);
+                };
+            } else if (StreamingOperator* op = dynamic_cast<StreamingOperator*>(mod)) {
+                operatorModules.push_back(op);
             }
         }
     }
+    expectedSinkCount = (int)sinkModules.size();
 
     // Build node inventory for GLOBAL_SNAPSHOT.
-    // Include transitNodes and cloudNodes (skip pi3Bs — edge devices have no WAN cost or link delay).
+    // Include all tiers: edge (pi3Bs, pi2Bs), transit, and cloud. The optimizer needs
+    // visibility into every device that could host an operator, including edge tier
+    // (operators may be placed on Pi3Bs/Pi2Bs to eliminate WAN cost on the first hop).
+    int numPi3   = (int)getAncestorPar("numPiModel3Bs").longValue();
+    int numPi2   = (int)getAncestorPar("numPiModel2Bs").longValue();
     int numTransit = (int)getAncestorPar("numTransitNodes").longValue();
     int numCloud   = (int)getAncestorPar("numCloudNodes").longValue();
+    double edgeCost    = getAncestorPar("edgeLinkCostPerGB").doubleValue();
     double transitCost = getAncestorPar("transitLinkCostPerGB").doubleValue();
     double cloudCost   = getAncestorPar("cloudLinkCostPerGB").doubleValue();
 
+    // Edge tier: link delay reported as 0 ms (WiFi medium delay is dynamic and
+    // shows up via observed_link_delay_ms from sink measurements). Cost is the
+    // configured edge link cost (typically 0.0 USD/GB).
+    for (int i = 0; i < numPi3; i++) {
+        cModule* node = getParentModule()->getSubmodule("pi3Bs", i);
+        if (!node) continue;
+        NodeInfo ni;
+        ni.deviceLabel  = std::string("pi3Bs[") + std::to_string(i) + "]";
+        ni.module       = node;
+        ni.coresTotal   = (int)node->par("cores").longValue();
+        ni.linkDelayMs  = 0.0;
+        ni.linkCostPerGB = edgeCost;
+        snapshotNodes.push_back(ni);
+    }
+    for (int i = 0; i < numPi2; i++) {
+        cModule* node = getParentModule()->getSubmodule("pi2Bs", i);
+        if (!node) continue;
+        NodeInfo ni;
+        ni.deviceLabel  = std::string("pi2Bs[") + std::to_string(i) + "]";
+        ni.module       = node;
+        ni.coresTotal   = (int)node->par("cores").longValue();
+        ni.linkDelayMs  = 0.0;
+        ni.linkCostPerGB = edgeCost;
+        snapshotNodes.push_back(ni);
+    }
     for (int i = 0; i < numTransit; i++) {
         cModule* node = getParentModule()->getSubmodule("transitNodes", i);
         if (!node) continue;
@@ -805,6 +899,60 @@ void ECSBuilder::executeAllocationPlan(cModule *parent) {
 
     snapshotMsg = new cMessage("globalSnapshot");
     scheduleAt(simTime() + SNAPSHOT_INTERVAL_S, snapshotMsg);
+
+    emitStartupManifest();
+}
+
+// ---------------------------------------------------------------------------
+// STARTUP_MANIFEST — emitted once after allocation is complete.
+// Stored in manifestJson and sent to each new report client on connect.
+// ---------------------------------------------------------------------------
+void ECSBuilder::emitStartupManifest() {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(3);
+    oss << "{";
+    oss << "\"type\":\"STARTUP_MANIFEST\",";
+    oss << "\"sim_time_s\":0.000,";
+    oss << "\"replicas_per_operator\":" << (int)par("replicasPerOperator").longValue() << ",";
+    oss << "\"operators\":[";
+
+    bool firstOp = true;
+    for (auto& kv : instanceRegistry) {
+        const std::string& category = kv.first;
+        if (!firstOp) oss << ",";
+        firstOp = false;
+
+        oss << "{";
+        oss << "\"operator\":\"" << category << "\",";
+        oss << "\"instances\":[";
+
+        bool firstInst = true;
+        for (auto& inst : kv.second) {
+            if (!firstInst) oss << ",";
+            firstInst = false;
+
+            // Extract short device label from full path (substring after last '.')
+            std::string deviceLabel = inst.nodePath;
+            size_t dot = deviceLabel.rfind('.');
+            if (dot != std::string::npos)
+                deviceLabel = deviceLabel.substr(dot + 1);
+
+            oss << "{";
+            oss << "\"name\":\"" << inst.instanceName << "\",";
+            oss << "\"device\":\"" << deviceLabel << "\",";
+            oss << "\"active\":" << (inst.active ? "true" : "false");
+            oss << "}";
+        }
+
+        oss << "]}";
+    }
+
+    oss << "]}";
+    manifestJson = oss.str();
+
+    // Write to stdout so it appears in terminal logs.
+    std::cout << manifestJson << "\n";
+    std::cout.flush();
 }
 
 void ECSBuilder::setupDistribution(XMLElement* task, const char* taskDistributionXmlElementName, const char* isDistributionEnabledBoolVarName,
@@ -884,6 +1032,7 @@ void ECSBuilder::activateFirstReplica(const std::string& category) {
     // Remove from inactive list so a second trigger would pick the next replica
     it->second.erase(it->second.begin());
     categoryActiveNodePath[category] = replicaNodePath;
+    allActiveNodePaths[category].push_back(replicaNodePath);
 
     std::cout << "[ECSBuilder] Activated replica of '" << category
               << "' on " << replicaNodePath
@@ -971,6 +1120,13 @@ std::string ECSBuilder::dispatchCommand(const std::string& line) {
         ack << "OK SPLIT_LOAD " << opCategory << " " << simTime().dbl();
         std::cout << "[ECSBuilder] SPLIT_LOAD: activated replica '" << replicaName
                   << "' for category '" << opCategory << "' at t=" << simTime() << endl;
+        {
+            std::lock_guard<std::mutex> lock(cmdMutex);
+            recentCommands.push_front({line, simTime().dbl()});
+            if (recentCommands.size() > 3) recentCommands.pop_back();
+            actionCommandHistory.push_front({line, simTime().dbl()});
+            if (actionCommandHistory.size() > 50) actionCommandHistory.pop_back();
+        }
         return ack.str();
     }
 
@@ -1021,12 +1177,74 @@ std::string ECSBuilder::dispatchCommand(const std::string& line) {
         // 3. Update tracking state
         replicaIt->second.erase(replicaIt->second.begin() + replicaIdx);
         categoryActiveNodePath[opCategory] = replicaPath;
+        // allActiveNodePaths: remove fromDevice, add toDevice
+        auto& activePaths = allActiveNodePaths[opCategory];
+        activePaths.erase(std::remove(activePaths.begin(), activePaths.end(), fromDeviceFull), activePaths.end());
+        activePaths.push_back(replicaPath);
 
         std::ostringstream ack;
         ack << "OK RE_ROUTE " << opCategory << " " << simTime().dbl();
         std::cout << "[ECSBuilder] RE_ROUTE: moved '" << opCategory
                   << "' from " << fromDevice << " to " << toDevice
                   << " at t=" << simTime() << endl;
+        {
+            std::lock_guard<std::mutex> lock(cmdMutex);
+            recentCommands.push_front({line, simTime().dbl()});
+            if (recentCommands.size() > 3) recentCommands.pop_back();
+            actionCommandHistory.push_front({line, simTime().dbl()});
+            if (actionCommandHistory.size() > 50) actionCommandHistory.pop_back();
+        }
+        return ack.str();
+    }
+
+    if (action == "MERGE_LOAD") {
+        // MERGE_LOAD <operator> <device>
+        // e.g. MERGE_LOAD inflateOp cloudNodes[1]
+        // Undoes a prior SPLIT_LOAD: removes the replica on <device> from the upstream
+        // round-robin pool and returns it to the dormant replica list.
+        if (tokens.size() < 3)
+            return "ERROR MERGE_LOAD - usage: MERGE_LOAD <operator> <device>";
+
+        const std::string& opCategory = tokens[1];
+        const std::string& device     = tokens[2];
+
+        // Guard: refuse if only one active instance remains.
+        auto& activePaths = allActiveNodePaths[opCategory];
+        if (activePaths.size() <= 1)
+            return "ERROR MERGE_LOAD " + opCategory + " only one active instance — cannot deactivate last node";
+
+        // Resolve device to full path and IP.
+        std::string parentPrefix  = getParentModule()->getFullPath() + ".";
+        std::string deviceFull    = parentPrefix + device;
+        inet::L3Address deviceIP  = inet::L3AddressResolver().resolve(deviceFull.c_str());
+
+        // Verify that device is actually active for this operator.
+        bool found = std::find(activePaths.begin(), activePaths.end(), deviceFull) != activePaths.end();
+        if (!found)
+            return "ERROR MERGE_LOAD " + opCategory + " device " + device + " is not an active instance";
+
+        // Deactivate on all upstream supervisors.
+        for (auto& [sv, senderCat] : categoryUpstreamSupervisors[opCategory])
+            sv->deactivateNode(senderCat, deviceIP);
+
+        // Update tracking: remove from active, return to inactive pool.
+        activePaths.erase(std::remove(activePaths.begin(), activePaths.end(), deviceFull), activePaths.end());
+        inactiveReplicaNodePaths[opCategory].push_back(deviceFull);
+        // Keep categoryActiveNodePath pointing to a still-active node.
+        categoryActiveNodePath[opCategory] = activePaths[0];
+
+        std::ostringstream ack;
+        ack << "OK MERGE_LOAD " << opCategory << " " << simTime().dbl();
+        std::cout << "[ECSBuilder] MERGE_LOAD: deactivated '" << opCategory
+                  << "' replica on " << device << " at t=" << simTime()
+                  << " — " << activePaths.size() << " instance(s) still active." << endl;
+        {
+            std::lock_guard<std::mutex> lock(cmdMutex);
+            recentCommands.push_front({line, simTime().dbl()});
+            if (recentCommands.size() > 3) recentCommands.pop_back();
+            actionCommandHistory.push_front({line, simTime().dbl()});
+            if (actionCommandHistory.size() > 50) actionCommandHistory.pop_back();
+        }
         return ack.str();
     }
 
@@ -1034,6 +1252,11 @@ std::string ECSBuilder::dispatchCommand(const std::string& line) {
         std::string reason = (tokens.size() > 1) ? tokens[1] : "UNSPECIFIED";
         std::cout << "[ECSBuilder] HOLD received: " << reason
                   << " at t=" << simTime() << endl;
+        {
+            std::lock_guard<std::mutex> lock(cmdMutex);
+            recentCommands.push_front({line, simTime().dbl()});
+            if (recentCommands.size() > 3) recentCommands.pop_back();
+        }
         std::ostringstream ack;
         ack << "OK HOLD - " << simTime().dbl();
         return ack.str();
@@ -1109,9 +1332,18 @@ void ECSBuilder::reportServerLoop(int port) {
 
         std::cout << "[ECSBuilder] Report stream: optimizer connected\n";
 
-        std::lock_guard<std::mutex> lock(reportClientMutex);
-        if (reportClientFd >= 0) close(reportClientFd);  // close previous client on reconnect
-        reportClientFd = clientFd;
+        {
+            std::lock_guard<std::mutex> lock(reportClientMutex);
+            if (reportClientFd >= 0) close(reportClientFd);  // close previous client on reconnect
+            reportClientFd = clientFd;
+
+            // Send STARTUP_MANIFEST immediately on connect so the Optimizer knows the
+            // replica map before any TRIGGER_REPORT or GLOBAL_SNAPSHOT arrives.
+            if (!manifestJson.empty()) {
+                std::string line = manifestJson + "\n";
+                ::send(reportClientFd, line.c_str(), line.size(), MSG_NOSIGNAL);
+            }
+        }
     }
 
     close(reportServerFd);
@@ -1194,6 +1426,207 @@ void ECSBuilder::tcpServerLoop(int port) {
     tcpServerFd = -1;
 }
 
+// ---------------------------------------------------------------------------
+// Rate schedule
+// ---------------------------------------------------------------------------
+void ECSBuilder::loadRateSchedule() {
+    const char* filePath = par("rateScheduleFile").stringValue();
+    if (!filePath || strlen(filePath) == 0) return;
+
+    std::ifstream f(filePath);
+    if (!f.is_open()) {
+        EV_WARN << "[RateSchedule] File not found: " << filePath << " — skipping.\n";
+        return;
+    }
+
+    std::string line;
+    int lineNum = 0;
+    while (std::getline(f, line)) {
+        lineNum++;
+        if (line.empty() || line[0] == '#') continue;
+
+        std::vector<std::string> tok = cStringTokenizer(line.c_str()).asVector();
+        if (tok.size() < 3) continue;
+
+        // Parse "pi3Bs[2]" → nodeName="pi3Bs", nodeIndex=2
+        const std::string& nodeToken = tok[0];
+        size_t lb = nodeToken.find('[');
+        size_t rb = nodeToken.find(']');
+        if (lb == std::string::npos || rb == std::string::npos) {
+            EV_WARN << "[RateSchedule] Line " << lineNum << ": bad node format '"
+                    << nodeToken << "' — skipping.\n";
+            continue;
+        }
+        std::string nodeName  = nodeToken.substr(0, lb);
+        int         nodeIndex = std::stoi(nodeToken.substr(lb + 1, rb - lb - 1));
+        double      time      = std::stod(tok[1]);
+        double      rate      = std::stod(tok[2]);
+
+        RateChangeEvent ev { nodeName, nodeIndex, time, rate };
+
+        if (time == 0) {
+            // Apply immediately — overrides fixedSourceEventRate ini value at sim start.
+            applyRateChange(ev);
+        } else {
+            int idx = (int)rateSchedule.size();
+            rateSchedule.push_back(ev);
+            cMessage* m = new cMessage("rateChange");
+            m->setKind(idx);
+            rateChangeMsgs.push_back(m);
+            scheduleAt(SimTime(time), m);
+        }
+    }
+
+    if (!rateSchedule.empty())
+        EV << "[RateSchedule] Scheduled " << rateSchedule.size()
+           << " rate change event(s) from " << filePath << "\n";
+}
+
+void ECSBuilder::applyRateChange(const RateChangeEvent& ev) {
+    cModule* node = getParentModule()->getSubmodule(ev.nodeName.c_str(), ev.nodeIndex);
+    if (!node) {
+        EV_WARN << "[RateSchedule] Node " << ev.nodeName << "[" << ev.nodeIndex
+                << "] not found — skipping rate change.\n";
+        return;
+    }
+    node->par("fixedSourceEventRate").setDoubleValue(ev.rate);
+    std::cout << "[RateSchedule] t=" << simTime() << "s  "
+              << ev.nodeName << "[" << ev.nodeIndex << "]"
+              << "  rate → " << ev.rate << " ev/s\n";
+}
+
+// ---------------------------------------------------------------------------
+// WINDOW_SUMMARY helpers
+// ---------------------------------------------------------------------------
+
+double ECSBuilder::computeTotalCostUSD() {
+    double total = 0.0;
+    for (StreamingSink*     s : sinkModules)     total += s->getCurrentLinkCostUSD();
+    for (StreamingOperator* o : operatorModules) total += o->getCurrentLinkCostUSD();
+    return total;
+}
+
+// Called from each sink's windowSummaryCallback on the simulation thread.
+// Accumulates per-sink data; once all sinks have reported, writes the WINDOW_SUMMARY line.
+void ECSBuilder::onSinkWindowReport(const StreamingSink::WindowSummaryData& d,
+                                    double simTimeSec, double windowStartSec) {
+    if (!summaryFile.is_open()) return;
+
+    SinkWindowData& wd = pendingWindowData[d.sinkName];
+    wd.sinkName  = d.sinkName;
+    wd.p99_s     = d.p99_s;
+    wd.budgetPct = d.budgetPct;
+    wd.status    = d.status;
+    wd.events             = d.events;
+    wd.slaViolations      = d.slaViolations;
+    wd.upstreamOperators  = d.upstreamOperators;
+    cumulativeSinkEvents[d.sinkName]    += d.events;
+    cumulativeSlaViolations[d.sinkName] += d.slaViolations;
+
+    if ((int)pendingWindowData.size() < expectedSinkCount) return;  // still waiting for other sinks
+
+    // All sinks have reported — build and write the WINDOW_SUMMARY line.
+    int totalEvents = 0;
+    std::string systemStatus = "OK";
+    for (auto& kv : pendingWindowData) {
+        totalEvents += kv.second.events;
+        if      (kv.second.status == "BREACH") systemStatus = "BREACH";
+        else if (kv.second.status == "WARN" && systemStatus != "BREACH") systemStatus = "WARN";
+    }
+
+    // Read command history under mutex (TCP thread may be writing concurrently).
+    std::deque<CommandEntry> cmdSnapshot;
+    std::deque<CommandEntry> actionSnapshot;
+    {
+        std::lock_guard<std::mutex> lock(cmdMutex);
+        cmdSnapshot    = recentCommands;
+        actionSnapshot = actionCommandHistory;
+    }
+
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(3);
+    oss << "{";
+    oss << "\"type\":\"WINDOW_SUMMARY\",";
+    oss << "\"sim_time_s\":"   << simTimeSec << ",";
+    oss << "\"window\":["      << windowStartSec << "," << simTimeSec << "],";
+    oss << "\"total_events\":" << totalEvents << ",";
+    oss << "\"system_status\":\"" << systemStatus << "\",";
+
+    oss << "\"sinks\":[";
+    bool firstSink = true;
+    for (auto& kv : pendingWindowData) {
+        if (!firstSink) oss << ",";
+        firstSink = false;
+        const SinkWindowData& sw = kv.second;
+        oss << "{";
+        oss << "\"sink\":\""            << sw.sinkName  << "\",";
+        oss << "\"p99_s\":"             << sw.p99_s     << ",";
+        oss << std::setprecision(1);
+        oss << "\"budget_pct\":"        << sw.budgetPct << ",";
+        oss << std::setprecision(3);
+        oss << "\"status\":\""          << sw.status    << "\",";
+        oss << "\"events\":"                  << sw.events        << ",";
+        oss << "\"sla_violations\":"          << sw.slaViolations << ",";
+        oss << "\"total_sink_events\":"       << cumulativeSinkEvents[sw.sinkName]    << ",";
+        oss << "\"total_sla_violations\":"    << cumulativeSlaViolations[sw.sinkName] << ",";
+
+        // Per-sink recent_commands: last 2 non-HOLD commands within 30s
+        // whose operator appears on a path to this sink.
+        oss << "\"recent_commands\":[";
+        double cutoff = simTimeSec - 30.0;
+        int sinkCmdCount = 0;
+        bool firstSinkCmd = true;
+        for (auto& ce : actionSnapshot) {
+            if (ce.simTimeSec < cutoff) break;  // deque is newest-first
+            // Extract command type and operator name (first two tokens).
+            std::istringstream tokenStream(ce.command);
+            std::string cmdType, opName;
+            tokenStream >> cmdType >> opName;
+            if (sw.upstreamOperators.count(opName) == 0) continue;
+            if (!firstSinkCmd) oss << ",";
+            firstSinkCmd = false;
+            std::string escaped;
+            for (char c : ce.command) {
+                if      (c == '"')  escaped += "\\\"";
+                else if (c == '\\') escaped += "\\\\";
+                else                escaped += c;
+            }
+            oss << "{\"command\":\"" << escaped << "\","
+                << "\"sim_time_s\":"  << ce.simTimeSec << ","
+                << "\"type\":\""      << cmdType << "\"}";
+            if (++sinkCmdCount >= 2) break;
+        }
+        oss << "]";
+        oss << "}";
+    }
+    oss << "],";
+
+    oss << "\"recent_commands\":[";
+    bool firstCmd = true;
+    for (auto& ce : cmdSnapshot) {
+        if (!firstCmd) oss << ",";
+        firstCmd = false;
+        // JSON-escape the command string
+        std::string escaped;
+        for (char c : ce.command) {
+            if      (c == '"')  escaped += "\\\"";
+            else if (c == '\\') escaped += "\\\\";
+            else                escaped += c;
+        }
+        oss << "{\"command\":\"" << escaped << "\",\"sim_time_s\":" << ce.simTimeSec << "}";
+    }
+    oss << "],";
+
+    oss << std::setprecision(6);
+    oss << "\"total_cost_usd\":" << computeTotalCostUSD();
+    oss << "}";
+
+    summaryFile << oss.str() << "\n";
+    summaryFile.flush();
+
+    pendingWindowData.clear();  // reset for next window
+}
+
 void ECSBuilder::finish() {
     // --- Shut down report stream server ---
     reportRunning = false;
@@ -1224,6 +1657,11 @@ void ECSBuilder::finish() {
     pollMsg = nullptr;
     cancelAndDelete(snapshotMsg);
     snapshotMsg = nullptr;
+    for (auto*& m : rateChangeMsgs) {
+        if (m) { cancelAndDelete(m); m = nullptr; }
+    }
+
+    if (summaryFile.is_open()) summaryFile.close();
 }
 
 } /* namespace ecsnetpp */

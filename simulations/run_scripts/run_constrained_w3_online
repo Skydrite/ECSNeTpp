@@ -1,0 +1,31 @@
+#!/bin/sh
+# Same as run_constrained_online, with a 3 s report window (O-*-Constrained-W3).
+# Start SLAG first (it connects to ports 9998/9999).
+cd "$(dirname "$0")/.."   # run from simulations/
+
+SIM=../ECSNeTpp
+ARGS="-u Cmdenv -n .:../../ecsnetpp:../../inet-3.6.5/src:../src"
+INI=../src/configs/experiments/final/omnetpp.ini
+PAUSE=${PAUSE:-15}
+
+run_seq() {
+    LABEL=$1; CFG=$2; STEP=$3
+    echo "################################################################"
+    echo "### [$STEP/3] EXPERIMENT: $LABEL   (config: $CFG)"
+    echo "### start $(date +%H:%M:%S) — make sure the optimizer is serving '$LABEL'"
+    echo "################################################################"
+    $SIM $ARGS -f $INI -c $CFG
+    python3 parse_results.py --ini $INI
+    echo "### [$STEP/3] $LABEL finished $(date +%H:%M:%S)"
+    if [ "$STEP" -lt 3 ]; then
+        echo "### pausing ${PAUSE}s for the optimizer to reset before the next experiment..."
+        sleep $PAUSE
+    fi
+    echo
+}
+
+echo "### CONSTRAINED 3s-WINDOW SEQUENCE started $(date +%H:%M:%S) — optimizer must be live on 9999/9998 ###"; echo
+run_seq constrained_eu_w3     O-EU-Constrained-W3      1
+run_seq constrained_us_w3     O-US-Constrained-W3      2
+run_seq constrained_global_w3 O-GLOBAL-Constrained-W3  3
+echo "### ALL 3 (3s-window) CONSTRAINED EXPERIMENTS DONE $(date +%H:%M:%S). Reports -> .../final/results/reports/ ###"

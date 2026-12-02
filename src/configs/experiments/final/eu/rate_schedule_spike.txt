@@ -1,0 +1,6 @@
+# EU spike — Client B sources jump 10 -> 80 ev/s at t=300s (8x load spike).
+# Clients A and C stay steady at 10 ev/s. Drives a COMPUTE bottleneck at preAgg_B.
+# Format: <node>[<index>]  <sim_time_s>  <rate_ev_per_s>
+#   pi3Bs[2] = so_B1, pi3Bs[3] = so_B2
+pi3Bs[2]   300   80
+pi3Bs[3]   300   80

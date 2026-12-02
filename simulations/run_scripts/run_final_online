@@ -1,0 +1,36 @@
+#!/bin/sh
+# Runs the six online scenarios in the same order as SLAG's run_experiments_final_online.ps1:
+# O-EU-AggNet, O-US-AggNet, O-GLOBAL-AggNet, O-EU-OPT-Online, O-US-OPT-Online, O-GLOBAL-OPT-Online.
+# Start SLAG first (it connects to ports 9998/9999).
+# Usage: [PAUSE=<seconds between runs, default 15>] ./run_scripts/run_final_online
+cd "$(dirname "$0")/.."   # run from simulations/
+
+SIM=../ECSNeTpp
+ARGS="-u Cmdenv -n .:../../ecsnetpp:../../inet-3.6.5/src:../src"
+INI=../src/configs/experiments/final/omnetpp.ini
+PAUSE=${PAUSE:-15}
+
+run_seq() {
+    LABEL=$1; CFG=$2; STEP=$3
+    echo "################################################################"
+    echo "### [$STEP/6] EXPERIMENT: $LABEL   (config: $CFG)"
+    echo "### start $(date +%H:%M:%S) — make sure the optimizer is serving '$LABEL'"
+    echo "################################################################"
+    $SIM $ARGS -f $INI -c $CFG
+    python3 parse_results.py --ini $INI
+    echo "### [$STEP/6] $LABEL finished $(date +%H:%M:%S)"
+    if [ "$STEP" -lt 6 ]; then
+        echo "### pausing ${PAUSE}s for the optimizer to reset before the next experiment..."
+        sleep $PAUSE
+    fi
+    echo
+}
+
+echo "### FINAL ONLINE SEQUENCE started $(date +%H:%M:%S) — optimizer must be live on 9999/9998 ###"; echo
+run_seq aggnet_eu     O-EU-AggNet          1
+run_seq aggnet_us     O-US-AggNet          2
+run_seq aggnet_global O-GLOBAL-AggNet      3
+run_seq opt_eu        O-EU-OPT-Online      4
+run_seq opt_us        O-US-OPT-Online      5
+run_seq opt_global    O-GLOBAL-OPT-Online  6
+echo "### ALL 6 ONLINE EXPERIMENTS DONE $(date +%H:%M:%S). Reports -> .../final/results/reports/ ###"

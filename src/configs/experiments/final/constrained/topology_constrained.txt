@@ -1,0 +1,27 @@
+# Constrained-capacity experiment — application topology (shared by EU / US / GLOBAL).
+# 2-level aggregation DAG per client. TWO HEAVY clients (A, B) with 3 sources each;
+# one LIGHT control client (C) with 2 sources.
+# Format: sender  receiver  selectivity   (selectivity = SENDER operator's output/input ratio)
+#
+# preAgg_X carries the 2:1 reduction (0.5); agg_X is pass-through (1). The agg_X operators for the
+# heavy clients are the capacity bottleneck (heavy processing on 1-core regional gateways).
+
+# --- Client A (heavy, 3 sources) ---
+so_A1     preAgg_A  1
+so_A2     preAgg_A  1
+so_A3     preAgg_A  1
+preAgg_A  agg_A     0.5
+agg_A     si_A      1
+
+# --- Client B (heavy, 3 sources) ---
+so_B1     preAgg_B  1
+so_B2     preAgg_B  1
+so_B3     preAgg_B  1
+preAgg_B  agg_B     0.5
+agg_B     si_B      1
+
+# --- Client C (light control, 2 sources) ---
+so_C1     preAgg_C  1
+so_C2     preAgg_C  1
+preAgg_C  agg_C     0.5
+agg_C     si_C      1

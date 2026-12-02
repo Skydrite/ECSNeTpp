@@ -1,0 +1,8 @@
+# AggNet (iCAPP) placement for EU
+# produced by running AggNet's own cost logic on the EU gateways
+
+agg_A -> transitNodes[0]  (London)
+agg_B -> transitNodes[1]  (Amsterdam)
+agg_C -> transitNodes[2]  (Frankfurt)
+
+# matches hand-authored aggnet.xml (each client on its own gateway): True

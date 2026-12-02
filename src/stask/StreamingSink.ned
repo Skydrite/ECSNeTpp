@@ -18,6 +18,14 @@ simple StreamingSink like ISTask
 {
     parameters:
         string name = default("StreamingSink");
+        // Interval (seconds) between TRIGGER_REPORT emissions to the optimizer.
+        // Default matches the offline experiment cadence; override per-config in omnetpp.ini.
+        double reportWindowInterval @unit(s) = default(5s);
+        // Per-sink P99 SLA. When left at the -1s sentinel the sink falls back to the
+        // parent CloudNodeA's slaLatency (legacy per-cloud-node behaviour). Set it per sink
+        // in omnetpp.ini (e.g. **.si_A0.slaLatency = 0.090s) to give co-located sinks
+        // distinct SLAs within a single cloud node.
+        double slaLatency @unit(s) = default(-1s);
         @signal[cpuStateChanged](type=long);
         @signal[receivedStreamingMsgs](type=cPacket);
         @signal[latency](type=double);

@@ -1,0 +1,233 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!--
+  AggNet placement, shared by EU / US / GLOBAL (per-network delays are in omnetpp.ini).
+  Each preAgg_X runs on the free edge tier and aggregates before the stream crosses the paid
+  links; each agg_X runs on its client's regional transit gateway (t[0]=A, t[1]=B, t[2]=C).
+  The preAgg selectivity is set per file, in the <selectivity> tags below.
+
+  Node layout:
+    pi3Bs[0..5]  = sources  (so_A1,so_A2, so_B1,so_B2, so_C1,so_C2)
+    pi3Bs[6..8]  = edge pre-aggregators (preAgg_A, preAgg_B, preAgg_C)  — free edge tier ($0.00/GB)
+    transitNodes[0..2] = regional aggregators (agg_A, agg_B, agg_C)      — $0.08/GB
+    transitNodes[3]    = dormant replica slot (online only; unused here)
+    cloudNodes[0]      = all three sinks (si_A, si_B, si_C)              — $0.20/GB
+-->
+<devices>
+    <!-- Sources (edge) -->
+    <device>
+        <name>pi3Bs</name>
+        <index-range>0</index-range>
+        <tasks>
+            <task>
+                <name>so_A1</name>
+                <category>so_A1</category>
+                <type>ecsnetpp.stask.StreamingSource</type>
+                <processingdelay><measuredtime>50000000</measuredtime></processingdelay>
+                <msgsize>6880</msgsize>
+                <sourceevdistribution>
+                    <name>FixedSourceEventRateDistribution</name>
+                    <type>ecsnetpp.model.source.eventrate.FixedSourceEventRateDistribution</type>
+                </sourceevdistribution>
+            </task>
+        </tasks>
+    </device>
+    <device>
+        <name>pi3Bs</name>
+        <index-range>1</index-range>
+        <tasks>
+            <task>
+                <name>so_A2</name>
+                <category>so_A2</category>
+                <type>ecsnetpp.stask.StreamingSource</type>
+                <processingdelay><measuredtime>50000000</measuredtime></processingdelay>
+                <msgsize>6880</msgsize>
+                <sourceevdistribution>
+                    <name>FixedSourceEventRateDistribution</name>
+                    <type>ecsnetpp.model.source.eventrate.FixedSourceEventRateDistribution</type>
+                </sourceevdistribution>
+            </task>
+        </tasks>
+    </device>
+    <device>
+        <name>pi3Bs</name>
+        <index-range>2</index-range>
+        <tasks>
+            <task>
+                <name>so_B1</name>
+                <category>so_B1</category>
+                <type>ecsnetpp.stask.StreamingSource</type>
+                <processingdelay><measuredtime>50000000</measuredtime></processingdelay>
+                <msgsize>6880</msgsize>
+                <sourceevdistribution>
+                    <name>FixedSourceEventRateDistribution</name>
+                    <type>ecsnetpp.model.source.eventrate.FixedSourceEventRateDistribution</type>
+                </sourceevdistribution>
+            </task>
+        </tasks>
+    </device>
+    <device>
+        <name>pi3Bs</name>
+        <index-range>3</index-range>
+        <tasks>
+            <task>
+                <name>so_B2</name>
+                <category>so_B2</category>
+                <type>ecsnetpp.stask.StreamingSource</type>
+                <processingdelay><measuredtime>50000000</measuredtime></processingdelay>
+                <msgsize>6880</msgsize>
+                <sourceevdistribution>
+                    <name>FixedSourceEventRateDistribution</name>
+                    <type>ecsnetpp.model.source.eventrate.FixedSourceEventRateDistribution</type>
+                </sourceevdistribution>
+            </task>
+        </tasks>
+    </device>
+    <device>
+        <name>pi3Bs</name>
+        <index-range>4</index-range>
+        <tasks>
+            <task>
+                <name>so_C1</name>
+                <category>so_C1</category>
+                <type>ecsnetpp.stask.StreamingSource</type>
+                <processingdelay><measuredtime>50000000</measuredtime></processingdelay>
+                <msgsize>6880</msgsize>
+                <sourceevdistribution>
+                    <name>FixedSourceEventRateDistribution</name>
+                    <type>ecsnetpp.model.source.eventrate.FixedSourceEventRateDistribution</type>
+                </sourceevdistribution>
+            </task>
+        </tasks>
+    </device>
+    <device>
+        <name>pi3Bs</name>
+        <index-range>5</index-range>
+        <tasks>
+            <task>
+                <name>so_C2</name>
+                <category>so_C2</category>
+                <type>ecsnetpp.stask.StreamingSource</type>
+                <processingdelay><measuredtime>50000000</measuredtime></processingdelay>
+                <msgsize>6880</msgsize>
+                <sourceevdistribution>
+                    <name>FixedSourceEventRateDistribution</name>
+                    <type>ecsnetpp.model.source.eventrate.FixedSourceEventRateDistribution</type>
+                </sourceevdistribution>
+            </task>
+        </tasks>
+    </device>
+
+    <!-- Edge pre-aggregators (free edge tier, selectivity 0.2) -->
+    <device>
+        <name>pi3Bs</name>
+        <index-range>6</index-range>
+        <tasks>
+            <task>
+                <name>preAgg_A</name>
+                <category>preAgg_A</category>
+                <type>ecsnetpp.stask.StreamingOperator</type>
+                <processingdelay><measuredtime>748722</measuredtime></processingdelay>
+                <selectivity>0.2</selectivity>
+                <productivity>1</productivity>
+            </task>
+        </tasks>
+    </device>
+    <device>
+        <name>pi3Bs</name>
+        <index-range>7</index-range>
+        <tasks>
+            <task>
+                <name>preAgg_B</name>
+                <category>preAgg_B</category>
+                <type>ecsnetpp.stask.StreamingOperator</type>
+                <processingdelay><measuredtime>748722</measuredtime></processingdelay>
+                <selectivity>0.2</selectivity>
+                <productivity>1</productivity>
+            </task>
+        </tasks>
+    </device>
+    <device>
+        <name>pi3Bs</name>
+        <index-range>8</index-range>
+        <tasks>
+            <task>
+                <name>preAgg_C</name>
+                <category>preAgg_C</category>
+                <type>ecsnetpp.stask.StreamingOperator</type>
+                <processingdelay><measuredtime>748722</measuredtime></processingdelay>
+                <selectivity>0.2</selectivity>
+                <productivity>1</productivity>
+            </task>
+        </tasks>
+    </device>
+
+    <!-- Regional aggregators (transit, pass-through) -->
+    <device>
+        <name>transitNodes</name>
+        <index-range>0</index-range>
+        <tasks>
+            <task>
+                <name>agg_A</name>
+                <category>agg_A</category>
+                <type>ecsnetpp.stask.StreamingOperator</type>
+                <processingdelay><measuredtime>748722</measuredtime></processingdelay>
+                <selectivity>1</selectivity>
+                <productivity>1</productivity>
+            </task>
+        </tasks>
+    </device>
+    <device>
+        <name>transitNodes</name>
+        <index-range>1</index-range>
+        <tasks>
+            <task>
+                <name>agg_B</name>
+                <category>agg_B</category>
+                <type>ecsnetpp.stask.StreamingOperator</type>
+                <processingdelay><measuredtime>748722</measuredtime></processingdelay>
+                <selectivity>1</selectivity>
+                <productivity>1</productivity>
+            </task>
+        </tasks>
+    </device>
+    <device>
+        <name>transitNodes</name>
+        <index-range>2</index-range>
+        <tasks>
+            <task>
+                <name>agg_C</name>
+                <category>agg_C</category>
+                <type>ecsnetpp.stask.StreamingOperator</type>
+                <processingdelay><measuredtime>748722</measuredtime></processingdelay>
+                <selectivity>1</selectivity>
+                <productivity>1</productivity>
+            </task>
+        </tasks>
+    </device>
+
+    <!-- Sinks (cloud, co-located; per-sink SLA set in omnetpp.ini) -->
+    <device>
+        <name>cloudNodes</name>
+        <index-range>0</index-range>
+        <tasks>
+            <task>
+                <name>si_A</name>
+                <category>si_A</category>
+                <type>ecsnetpp.stask.StreamingSink</type>
+                <processingdelay><measuredtime>195424</measuredtime></processingdelay>
+            </task>
+            <task>
+                <name>si_B</name>
+                <category>si_B</category>
+                <type>ecsnetpp.stask.StreamingSink</type>
+                <processingdelay><measuredtime>195424</measuredtime></processingdelay>
+            </task>
+            <task>
+                <name>si_C</name>
+                <category>si_C</category>
+                <type>ecsnetpp.stask.StreamingSink</type>
+                <processingdelay><measuredtime>195424</measuredtime></processingdelay>
+            </task>
+        </tasks>
+    </device>
+</devices>

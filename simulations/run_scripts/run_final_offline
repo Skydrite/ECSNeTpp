@@ -1,0 +1,39 @@
+#!/bin/sh
+# Runs all offline scenarios: F-{EU,US,GLOBAL}-AggNet and F-{EU,US,GLOBAL}-OPT.
+# OPT runs need {eu,us,global}/plan_sla.xml from SLAG; missing plans are skipped.
+cd "$(dirname "$0")/.."   # run from simulations/
+
+SIM=../ECSNeTpp
+ARGS="-u Cmdenv -n .:../../ecsnetpp:../../inet-3.6.5/src:../src"
+INI=../src/configs/experiments/final/omnetpp.ini
+FINAL=../src/configs/experiments/final
+SIMTIME=""   # e.g. SIMTIME="--sim-time-limit=600s" for faster runs
+
+run_one() {
+    CFG=$1
+    echo "=================================================================="
+    echo "=== $CFG   (start $(date +%H:%M:%S))"
+    echo "=================================================================="
+    $SIM $ARGS -f $INI -c $CFG $SIMTIME && python3 parse_results.py --ini $INI
+    echo "--- $CFG finished $(date +%H:%M:%S)"
+    echo
+}
+
+run_opt() {   # $1 = net dir (eu/us/global), $2 = config name
+    if [ -f "$FINAL/$1/plan_sla.xml" ]; then
+        run_one "$2"
+    else
+        echo "!! SKIP $2 — missing $FINAL/$1/plan_sla.xml (run the optimizer first)"; echo
+    fi
+}
+
+echo "### Final offline phase started $(date +%H:%M:%S) ###"; echo
+
+run_one F-EU-AggNet
+run_opt  eu     F-EU-OPT
+run_one F-US-AggNet
+run_opt  us     F-US-OPT
+run_one F-GLOBAL-AggNet
+run_opt  global F-GLOBAL-OPT
+
+echo "### Done $(date +%H:%M:%S). Reports -> src/configs/experiments/final/results/reports/ ###"

@@ -4,10 +4,33 @@
 out/
 simulations/runexpr.sh
 simulations/Makefile*
-src/ECSNeT
+src/ECSNeTpp
 simulations/*.csv
-simulations/results/
+simulations/results/*
+# ...except the raw results the constrained plots are generated from
+!simulations/results/O-EU-Constrained-#0.sca
+!simulations/results/O-US-Constrained-#0.sca
+!simulations/results/O-GLOBAL-Constrained-#0.sca
 simulations/results/export/
 *.anf
 TestEdgeCloud
 .idea
+# Replica-generator output (derived from placement XMLs at runtime)
+*_with_replicas.xml
+
+# Build output and logs
+/ECSNeTpp
+build.log
+.cmdenv-log
+__pycache__/
+
+# IDE / OMNeT++ project files and local tool settings
+.idea/
+.settings/
+.cproject
+.project
+.oppbuildspec
+.nedfolders
+.nedexclusions
+.qtenvrc
+.claude/

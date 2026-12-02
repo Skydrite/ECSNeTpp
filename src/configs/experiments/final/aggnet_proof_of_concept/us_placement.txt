@@ -1,0 +1,8 @@
+# AggNet (iCAPP) placement for US
+# produced by running AggNet's own cost logic on the US gateways
+
+agg_A -> transitNodes[0]  (Chicago)
+agg_B -> transitNodes[1]  (Dallas)
+agg_C -> transitNodes[2]  (LosAngeles)
+
+# matches hand-authored aggnet.xml (each client on its own gateway): True

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Example run: config AggNet-Simple, or the config given as argument, from simulations/omnetpp.ini.
+# Usage: ./run_scripts/run [Config]
+cd "$(dirname "$0")/.."   # run from simulations/
+
+SIM=../ECSNeTpp
+ARGS="-u Cmdenv -n .:../../ecsnetpp:../../inet-3.6.5/src:../src"
+INI=omnetpp.ini
+CONFIG="${1:-AggNet-Simple}"
+
+$SIM $ARGS -f $INI -c $CONFIG
+python3 parse_results.py

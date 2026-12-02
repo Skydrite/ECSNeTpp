@@ -1,0 +1,23 @@
+#!/bin/sh
+# Runs the OPT offline scenarios F-EU-, F-US- and F-GLOBAL-OPT ({eu,us,global}/plan_sla.xml from SLAG).
+cd "$(dirname "$0")/.."   # run from simulations/
+
+SIM=../ECSNeTpp
+ARGS="-u Cmdenv -n .:../../ecsnetpp:../../inet-3.6.5/src:../src"
+INI=../src/configs/experiments/final/omnetpp.ini
+FINAL=../src/configs/experiments/final
+SIMTIME=""
+
+echo "### Final OPT runs started $(date +%H:%M:%S) ###"; echo
+for NET in eu us global; do
+    CFG="F-$(echo $NET | tr a-z A-Z)-OPT"
+    if [ ! -f "$FINAL/$NET/plan_sla.xml" ]; then
+        echo "!! SKIP $CFG — missing $FINAL/$NET/plan_sla.xml"; echo; continue
+    fi
+    echo "=================================================================="
+    echo "=== $CFG   (start $(date +%H:%M:%S))"
+    echo "=================================================================="
+    $SIM $ARGS -f $INI -c $CFG $SIMTIME && python3 parse_results.py --ini $INI
+    echo "--- $CFG finished $(date +%H:%M:%S)"; echo
+done
+echo "### Done $(date +%H:%M:%S). Reports -> src/configs/experiments/final/results/reports/ ###"

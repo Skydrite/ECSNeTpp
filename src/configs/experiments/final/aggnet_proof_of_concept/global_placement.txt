@@ -1,0 +1,8 @@
+# AggNet (iCAPP) placement for GLOBAL
+# produced by running AggNet's own cost logic on the GLOBAL gateways
+
+agg_A -> transitNodes[0]  (NewYork)
+agg_B -> transitNodes[1]  (Frankfurt)
+agg_C -> transitNodes[2]  (Tokyo)
+
+# matches hand-authored aggnet.xml (each client on its own gateway): True

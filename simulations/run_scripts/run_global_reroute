@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs the online scenario O-GLOBAL-AggNet.
+# Start SLAG first (it connects to ports 9998/9999).
+cd "$(dirname "$0")/.."   # run from simulations/
+
+SIM=../ECSNeTpp
+ARGS="-u Cmdenv -n .:../../ecsnetpp:../../inet-3.6.5/src:../src"
+INI=../src/configs/experiments/final/omnetpp.ini
+
+echo "### O-GLOBAL-AggNet start $(date +%H:%M:%S) — optimizer must be live on 9999/9998 ###"
+$SIM $ARGS -f $INI -c O-GLOBAL-AggNet
+python3 parse_results.py --ini $INI
+echo "### done $(date +%H:%M:%S). Report -> src/configs/experiments/final/results/reports/ ###"

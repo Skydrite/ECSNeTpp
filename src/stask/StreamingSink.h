@@ -20,6 +20,7 @@
 #include "../msg/StreamingMessage_m.h"
 #include "ISTask.h"
 #include <functional>
+#include <set>
 
 using namespace omnetpp;
 
@@ -40,7 +41,7 @@ private:
 
     // Periodic window reporting
     cMessage* windowTimerMsg = nullptr;
-    static constexpr double WINDOW_INTERVAL_S = 5.0;
+    double WINDOW_INTERVAL_S = 5.0;  // set from par("reportWindowInterval") in initialize()
     static constexpr int MAX_HOPS = 8;
 
     // Per-path window stats keyed by path string "sourceLabel:hop0Label:hop1Label:..."
@@ -67,6 +68,21 @@ public:
     // Set by ECSBuilder during executeAllocationPlan() to redirect report JSON to the
     // TCP report stream instead of (or in addition to) stdout. If null, stdout is used.
     std::function<void(const std::string&)> reportEmitter;
+
+    // Structured per-window digest passed to ECSBuilder for WINDOW_SUMMARY writing.
+    // Called once per window after the TRIGGER_REPORT is emitted.
+    struct WindowSummaryData {
+        std::string          sinkName;
+        double               p99_s     = 0.0;
+        double               budgetPct = 0.0;
+        std::string          status    = "OK";  // "OK" / "WARN" / "BREACH"
+        int                  events    = 0;
+        std::set<std::string> upstreamOperators;  // operator categories that feed this sink
+        int                  slaViolations = 0;  // events in this window that exceeded slaLatency
+    };
+    std::function<void(const WindowSummaryData&, double simTimeSec, double windowStartSec)> windowSummaryCallback;
+
+    double getCurrentLinkCostUSD() const { return (totalBytesReceived / 1e9) * costPerGB; }
 
     const std::map<std::string, double>& getLatestLinkDelayPerDevice() const {
         return latestLinkDelayPerDevice;

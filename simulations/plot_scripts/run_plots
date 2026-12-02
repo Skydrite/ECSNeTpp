@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Run the spec-driven plotter with the project venv (matplotlib lives there,
+# not in the Nix system python3).
+#
+#   ./plot_scripts/run_plots <spec.json>      (from simulations/)
+#
+# Paths inside a spec are resolved relative to this simulations/ directory.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+VENV_PY="/home/opp_env/.venv/bin/python"
+SPEC="${1:?usage: ./plot_scripts/run_plots <spec.json>}"
+
+cd "$HERE/.."   # spec paths are relative to simulations/
+exec "$VENV_PY" plot_scripts/plot_window_summaries.py --spec "$SPEC"

@@ -27,6 +27,11 @@
 #include "../stask/StreamingSupervisor.h"
 #include "../cpu/CPUCore.h"
 #include "../stask/StreamingSink.h"
+#include "../stask/StreamingOperator.h"
+#include <deque>
+#include <fstream>
+#include <set>
+#include <sstream>
 
 using namespace tinyxml2;
 
@@ -41,11 +46,20 @@ protected:
     bool ackersEnabled;
     bool hasGlobalSupervisor;
 
-    // TODO: remove — temporary hardcoded split trigger; replace with optimizer signal
-    cMessage* splitTriggerMsg = nullptr;
+    // --- Rate schedule (optional, driven by rateScheduleFile parameter) ---
+    struct RateChangeEvent {
+        std::string nodeName;   // e.g. "pi3Bs"
+        int         nodeIndex;  // e.g. 2
+        double      time;       // sim time in seconds
+        double      rate;       // new event rate in ev/s
+    };
+    std::vector<RateChangeEvent> rateSchedule;
+    std::vector<cMessage*>       rateChangeMsgs;
+    void loadRateSchedule();
+    void applyRateChange(const RateChangeEvent& ev);
 
     // --- GLOBAL_SNAPSHOT ---
-    static constexpr double SNAPSHOT_INTERVAL_S = 10.0;
+    double SNAPSHOT_INTERVAL_S = 10.0;  // set from par("snapshotInterval") in initialize()
     cMessage* snapshotMsg = nullptr;
     struct NodeInfo {
         std::string deviceLabel;  // e.g. "transitNodes[0]"
@@ -55,8 +69,41 @@ protected:
         double      linkCostPerGB;
     };
     std::vector<NodeInfo> snapshotNodes;
-    std::vector<StreamingSink*> sinkModules;  // collected at startup for observed link delay queries
+    std::vector<StreamingSink*>         sinkModules;      // collected at startup for link delay queries and cost summing
+    std::vector<StreamingOperator*>     operatorModules;  // collected at startup for cost summing
     void emitGlobalSnapshot();
+
+    // --- WINDOW_SUMMARY ---
+    // Rolling command history (max 3, most recent first). Guarded by cmdMutex.
+    struct CommandEntry {
+        std::string command;
+        double      simTimeSec;
+    };
+    std::deque<CommandEntry> recentCommands;
+
+    // Per-window sink accumulator: filled as each sink fires its windowSummaryCallback.
+    // Written and read exclusively on the simulation thread — no extra locking needed.
+    struct SinkWindowData {
+        std::string           sinkName;
+        double                p99_s     = 0.0;
+        double                budgetPct = 0.0;
+        std::string           status    = "OK";
+        int                   events        = 0;
+        int                   slaViolations = 0;
+        std::set<std::string> upstreamOperators;
+    };
+    std::map<std::string, SinkWindowData> pendingWindowData;
+    std::map<std::string, int>            cumulativeSinkEvents;
+    std::map<std::string, int>            cumulativeSlaViolations;
+    // Non-HOLD command history for per-sink recent_commands (guarded by cmdMutex).
+    // Newest first; capped at 50 entries.
+    std::deque<CommandEntry>              actionCommandHistory;
+    int                                   expectedSinkCount = 0;
+
+    std::ofstream summaryFile;  // kept open for the duration of the simulation
+    void onSinkWindowReport(const StreamingSink::WindowSummaryData& d,
+                            double simTimeSec, double windowStartSec);
+    double computeTotalCostUSD();
 
     // --- TCP report stream (Simulator → Optimizer, port 9998) ---
     // Simulator acts as server; Optimizer connects once and reads newline-delimited JSON.
@@ -90,6 +137,18 @@ protected:
     std::map<std::string, std::vector<std::string>> inactiveReplicaNodePaths;
     // category -> full path of the currently active node for that operator (e.g. "SimpleEdgeCloudEnvironment.transitNodes[0]")
     std::map<std::string, std::string> categoryActiveNodePath;
+    // category -> all currently active node paths (may be >1 after SPLIT_LOAD)
+    std::map<std::string, std::vector<std::string>> allActiveNodePaths;
+
+    // --- STARTUP_MANIFEST ---
+    struct InstanceInfo {
+        std::string instanceName;  // e.g. "inflateOp_r2" (from XML <name>)
+        std::string nodePath;      // full OMNeT++ path e.g. "SimpleEdgeCloudEnvironment.cloudNodes[1]"
+        bool        active;
+    };
+    std::map<std::string, std::vector<InstanceInfo>> instanceRegistry;  // category → instances
+    std::string manifestJson;  // pre-built at startup; sent to each new report client on connect
+    void emitStartupManifest();
     // destCategory -> [(supervisor, senderCategory)] pairs.
     // The senderCategory is the task hosted on that supervisor's node that routes to destCategory.
     // Both pieces are needed to update the correct routing entry on activation.

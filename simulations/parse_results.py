@@ -16,15 +16,40 @@ import os
 import re
 import csv
 import sys
+import glob
+import shutil
 import argparse
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
 # ── Paths — overridable via --ini ─────────────────────────────────────────────
 def _resolve_paths(ini_file):
-    ini_dir     = os.path.dirname(os.path.abspath(ini_file))
-    results_dir = os.path.join(ini_dir, "results")
-    return ini_file, results_dir, os.path.join(results_dir, "reports"), os.path.join(results_dir, "results_log.csv")
+    # .sca/.vec files: OMNeT++ writes them to the `result-dir` set in the ini.
+    # If the ini sets it explicitly (uncommented), honour that; otherwise fall
+    # back to OMNeT++'s default: <ini_dir>/results/.
+    ini_path = os.path.abspath(ini_file)
+    ini_dir  = os.path.dirname(ini_path)
+
+    results_dir = None
+    if os.path.isfile(ini_path):
+        with open(ini_path) as f:
+            for line in f:
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                m = re.match(r'^result-dir\s*=\s*(.+?)\s*$', stripped)
+                if m:
+                    raw = m.group(1)
+                    results_dir = raw if os.path.isabs(raw) else os.path.normpath(os.path.join(ini_dir, raw))
+                    break
+    if results_dir is None:
+        results_dir = os.path.join(ini_dir, "results")
+
+    # Reports (.md, window_summary, results_log.csv) live next to the ini file,
+    # matching the structure of the other experiment directories.
+    reports_dir  = os.path.join(ini_dir, "results", "reports")
+    csv_file     = os.path.join(ini_dir, "results", "results_log.csv")
+    return ini_file, results_dir, reports_dir, csv_file
 
 _args = argparse.ArgumentParser(add_help=False)
 _args.add_argument("--ini", default="omnetpp.ini")
@@ -54,17 +79,23 @@ def find_latest_run(results_dir):
     Filename pattern: {config}-freq={freq}-#0.sca
     Returns (config_name, freq_str) or (None, None) if nothing found.
     """
-    pattern = re.compile(r'^(.+)-freq=(\d+)-#\d+\.sca$')
+    pattern_freq = re.compile(r'^(.+)-freq=(\d+)-#\d+\.sca$')
+    pattern_nofreq = re.compile(r'^(.+)-#\d+\.sca$')
     candidates = []
 
     if not os.path.isdir(results_dir):
         return None, None
 
     for fname in os.listdir(results_dir):
-        m = pattern.match(fname)
+        m = pattern_freq.match(fname)
         if m:
             fpath = os.path.join(results_dir, fname)
             candidates.append((os.path.getmtime(fpath), m.group(1), m.group(2)))
+            continue
+        m = pattern_nofreq.match(fname)
+        if m:
+            fpath = os.path.join(results_dir, fname)
+            candidates.append((os.path.getmtime(fpath), m.group(1), None))
 
     if not candidates:
         return None, None
@@ -286,11 +317,32 @@ def parse_sca(sca_path):
         d["link_cost"] for d in per_device.values() if d.get("link_cost") is not None
     ) or None
 
+    # Per-component link-cost breakdown (so the total is reconstructable from the report).
+    # Each operator/sink pays its hosting tier's per-GB rate; the per-sink table alone hides
+    # the transit/edge operator costs, which is why the sink rows never sum to the total.
+    _TIER = {"pi3Bs": ("Edge", 0.00), "pi2Bs": ("Edge", 0.00),
+             "transitNodes": ("Transit", 0.08), "cloudNodes": ("Cloud", 0.20)}
+    cost_rows = []
+    for mod, data in per_module.items():
+        if data.get("link_cost") is None:
+            continue
+        parts = mod.split(".")
+        if len(parts) < 3:            # bare node (no task) — skip
+            continue
+        task   = parts[-1]
+        device = parts[1].split("[")[0]
+        # drop dormant replica slots that carried no traffic (cost 0, name like agg_B_r2)
+        if data["link_cost"] == 0 and re.search(r'_r\d', task):
+            continue
+        tier, rate = _TIER.get(device, ("?", None))
+        cost_rows.append({"task": task, "tier": tier, "rate": rate, "cost": data["link_cost"]})
+
     # Keep only entries that have sink-level data (count) for per-sink breakdown
     per_sink = {label: data for label, data in per_device.items() if "count" in data}
 
     agg = _aggregate_metrics(per_sink)
-    agg["link_cost"] = all_link_cost  # override: include operator hop costs
+    agg["link_cost"]  = all_link_cost  # override: include operator hop costs
+    agg["cost_rows"]  = cost_rows      # per-component breakdown for the report
     return agg, per_sink
 
 
@@ -595,31 +647,56 @@ def write_markdown(ini_data, metrics, topo_string, placements,
     # Per-sink breakdown table (only shown when there are 2+ sinks)
     per_sink_section = []
     if per_sink and len(per_sink) > 1:
+        # Per-hop latency (processing/network/total) is recorded as a node-level vector, not
+        # per sink, so it is NOT shown here (it only ever populated one sink). The columns below
+        # are all genuinely per-sink (from endToEndDelay:stats + e2eP99 + linkCost).
         per_sink_section = [
             f"## Results per Sink",
             f"",
-            f"| Sink | Events | E2E Mean | E2E P99 | Processing Mean | Link Latency Mean | Total Latency Mean | Link Cost |",
-            f"|------|--------|----------|---------|-----------------|-------------------|--------------------|-----------|",
+            f"| Sink | Events | E2E Mean | E2E Std | E2E Min | E2E Max | E2E P99 | Link Cost |",
+            f"|------|--------|----------|---------|---------|---------|---------|-----------|",
         ]
         for label, sm in sorted(per_sink.items()):
             per_sink_section.append(
                 f"| {label} "
                 f"| {sm.get('count') or 'N/A'} "
                 f"| {fmt(sm.get('e2e_mean'))} s "
+                f"| {fmt(sm.get('e2e_stddev'))} s "
+                f"| {fmt(sm.get('e2e_min'))} s "
+                f"| {fmt(sm.get('e2e_max'))} s "
                 f"| {fmt(sm.get('e2e_p99'))} s "
-                f"| {fmt(sm.get('processing_mean'))} s "
-                f"| {fmt(sm.get('network_mean'))} s "
-                f"| {fmt(sm.get('total_latency_mean'))} s "
                 f"| ${fmt(sm.get('link_cost'), 6)} |"
             )
         per_sink_section += [f"", f"---", f""]
+
+    # Link-cost breakdown by tier — makes the total reconstructable (sink rows alone don't sum to it)
+    cost_section = []
+    cost_rows = metrics.get("cost_rows") or []
+    if cost_rows:
+        _order = {"Edge": 0, "Transit": 1, "Cloud": 2}
+        by_tier = {}
+        for r in cost_rows:
+            by_tier.setdefault((r["tier"], r["rate"]), []).append(r)
+        cost_section = [
+            f"## Link Cost Breakdown",
+            f"",
+            f"| Tier | Rate ($/GB) | Operators / sinks | Subtotal (USD) |",
+            f"|------|-------------|-------------------|----------------|",
+        ]
+        for (tier, rate), rows in sorted(by_tier.items(), key=lambda kv: _order.get(kv[0][0], 9)):
+            tasks    = ", ".join(sorted(r["task"] for r in rows))
+            subtotal = sum(r["cost"] for r in rows)
+            rate_s   = f"{rate:.2f}" if rate is not None else "?"
+            cost_section.append(f"| {tier} | {rate_s} | {tasks} | ${subtotal:.6f} |")
+        cost_section.append(f"| **Total** | | | **${sum(r['cost'] for r in cost_rows):.6f}** |")
+        cost_section += [f"", f"---", f""]
 
     lines = [
         f"# Run Report: {ini_data['config']}",
         f"",
         f"**Date & Time:** {timestamp}  ",
         f"**Description:** {ini_data.get('description') or 'N/A'}  ",
-        f"**CPU Frequency:** {ini_data['freq']} Hz  ",
+        f"**CPU Frequency:** {ini_data['freq'] or 'N/A'} Hz  ",
         f"",
         f"---",
         f"",
@@ -643,6 +720,7 @@ def write_markdown(ini_data, metrics, topo_string, placements,
         f"---",
         f"",
         *per_sink_section,
+        *cost_section,
         f"## Results (Aggregated)",
         f"",
         f"| Metric | Value |",
@@ -653,9 +731,9 @@ def write_markdown(ini_data, metrics, topo_string, placements,
         f"| E2E Min | {fmt(metrics['e2e_min'])} s |",
         f"| E2E Max | {fmt(metrics['e2e_max'])} s |",
         f"| E2E P99 | {fmt(metrics['e2e_p99'])} s |",
-        f"| Processing Mean | {fmt(metrics['processing_mean'])} s |",
-        f"| Link Latency Mean | {fmt(metrics['network_mean'])} s |",
-        f"| Total Latency Mean | {fmt(metrics['total_latency_mean'])} s |",
+        f"| Processing Mean (node) | {fmt(metrics['processing_mean'])} s |",
+        f"| Link Latency Mean (node) | {fmt(metrics['network_mean'])} s |",
+        f"| Total Latency Mean (node) | {fmt(metrics['total_latency_mean'])} s |",
         f"| Link Cost (Total) | ${fmt(metrics['link_cost'], 6)} USD |",
         f"",
         f"---",
@@ -721,14 +799,15 @@ def main():
     print(f"      Topology:    {ini_data['topology_file']}")
     print(f"      Placement:   {ini_data['allocation_file']}")
 
-    if not ini_data["config"] or not ini_data["freq"]:
-        print("ERROR: Could not extract config name or freq from ini file.")
+    if not ini_data["config"]:
+        print("ERROR: Could not extract config name from ini file.")
         return
 
     # ── 2. Construct and parse .sca ───────────────────────────────────────────
-    sca_name = f"{ini_data['config']}-freq={ini_data['freq']}-#0.sca"
+    freq_suffix = f"-freq={ini_data['freq']}" if ini_data["freq"] else ""
+    sca_name = f"{ini_data['config']}{freq_suffix}-#0.sca"
     sca_path = os.path.join(RESULTS_DIR, sca_name)
-    vci_name = f"{ini_data['config']}-freq={ini_data['freq']}-#0.vci"
+    vci_name = f"{ini_data['config']}{freq_suffix}-#0.vci"
     vci_path = os.path.join(RESULTS_DIR, vci_name)
 
     print(f"\n[2/5] Reading {sca_name}...")
@@ -810,6 +889,21 @@ def main():
     write_markdown(ini_data, metrics, topo_string, placements,
                    timestamp, md_path, total_rates, sources_per_device,
                    per_sink=per_sink)
+
+    # Move window_summary.jsonl (written by C++ to simulations/results/) to REPORTS_DIR.
+    # Matches by config name; picks the most recently modified file if multiple exist.
+    summary_matches = sorted(
+        glob.glob(os.path.join("results", f"*_{ini_data['config']}_window_summary.jsonl")),
+        key=os.path.getmtime, reverse=True
+    )
+    if summary_matches:
+        src = summary_matches[0]
+        dst = os.path.join(REPORTS_DIR, os.path.basename(src))
+        if os.path.abspath(src) != os.path.abspath(dst):
+            shutil.move(src, dst)
+            print(f"      Window summary moved to: {dst}")
+        else:
+            print(f"      Window summary: {dst}")
 
     print(f"\n{'='*50}")
     print(f"  Done!")

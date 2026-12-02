@@ -1,0 +1,292 @@
+version 2
+run O-GLOBAL-Constrained-0-20261017-20:51:41-8082
+attr configname O-GLOBAL-Constrained
+attr datetime 20261017-20:51:41
+attr experiment O-GLOBAL-Constrained
+attr inifile ../src/configs/experiments/final/omnetpp.ini
+attr iterationvars ""
+attr iterationvarsf ""
+attr measurement ""
+attr network ecsnetpp.networks.SimpleEdgeCloudEnvironment
+attr processid 8082
+attr repetition 0
+attr replication #0
+attr resultdir ../../../../simulations/results
+attr runnumber 0
+attr seedset 0
+param *.transitNodes[0].linkDelay 42ms
+param *.transitNodes[1].linkDelay 1ms
+param *.transitNodes[2].linkDelay 79ms
+param *.transitNodes[3].linkDelay 1ms
+param *.transitNodes[4].linkDelay 79ms
+param *.transitNodes[5].linkDelay 42ms
+param **.si_C0.slaLatency 0.350s
+param **.numPiModel3Bs 11
+param **.numTransitNodes 6
+param **.numCloudNodes 1
+param *.pi3Bs[0].fixedSourceEventRate 20
+param *.pi3Bs[1].fixedSourceEventRate 20
+param *.pi3Bs[2].fixedSourceEventRate 20
+param *.pi3Bs[3].fixedSourceEventRate 20
+param *.pi3Bs[4].fixedSourceEventRate 20
+param *.pi3Bs[5].fixedSourceEventRate 20
+param *.pi3Bs[6].fixedSourceEventRate 20
+param *.pi3Bs[7].fixedSourceEventRate 20
+param *.pi3Bs[8].fixedSourceEventRate 0
+param *.pi3Bs[9].fixedSourceEventRate 0
+param *.pi3Bs[10].fixedSourceEventRate 0
+param *.transitNodes[0].cores 1
+param *.transitNodes[0].threadsPerCore 1
+param *.transitNodes[1].cores 1
+param *.transitNodes[1].threadsPerCore 1
+param *.transitNodes[2].cores 1
+param *.transitNodes[2].threadsPerCore 1
+param *.transitNodes[3].cores 8
+param *.transitNodes[3].threadsPerCore 2
+param *.transitNodes[4].cores 4
+param *.transitNodes[4].threadsPerCore 2
+param *.transitNodes[5].cores 4
+param *.transitNodes[5].threadsPerCore 2
+param **.si_A0.slaLatency 0.300s
+param **.si_B0.slaLatency 0.300s
+param **.si_C0.slaLatency 0.300s
+param *.taskbuilder.dspTopologyFile "\"../src/configs/experiments/final/constrained/topology_constrained.txt\""
+param *.taskbuilder.allocationPlanFile "\"../src/configs/experiments/final/constrained/constrained_aggnet.xml\""
+param *.taskbuilder.rateScheduleFile "\"../src/configs/experiments/final/constrained/rate_schedule_constrained.txt\""
+param *.taskbuilder.tcpOptimizerPort 9999
+param *.taskbuilder.tcpReportPort 9998
+param *.taskbuilder.replicasPerOperator 1
+param **.hasStatus true
+param *.pi3Bs[*].cores 4
+param *.pi3Bs[*].cpuCore[*].parallelisationFactor 1
+param *.pi3Bs[*].perCoreFreq 1200000000Hz
+param *.transitNodes[*].cores 4
+param *.transitNodes[*].perCoreFreq 2400000000Hz
+param *.transitNodes[*].threadsPerCore 2
+param *.cloudNodes[*].cores 8
+param *.cloudNodes[*].perCoreFreq 3200000000Hz
+param *.cloudNodes[*].threadsPerCore 2
+param *.simController.enableLimitFromSource false
+param *.simController.packetCountLimit 10000000
+param **.wlan*.opMode "\"b\""
+param **.wlan*.bitrate 5.5Mbps
+param *.pi3Bs[*].wlan[*].mgmtType "\"Ieee80211MgmtSTA\""
+param *.pi3Bs[*].wlan[*].mac.mtu 1500B
+param **.wlan[*].radioType "\"Ieee80211ScalarRadio\""
+param **.wlan[*].macType "\"Ieee80211CompatibleMac\""
+param **.mac.address "\"auto\""
+param **.mac.maxQueueSize 1000
+param **.mac.rtsThresholdBytes 3000B
+param **.wlan[*].mac.retryLimit 7
+param **.wlan[*].mac.cwMinData 31
+param **.wlan[*].mac.rateControlType "\"AARFRateControl\""
+param **.wlan[*].radio.transmitter.power 300mW
+param **.wlan[*].radio.receiver.sensitivity -65dBm
+param **.wlan[*].radio.receiver.snirThreshold 4dB
+param **.wlan[*].radio.carrierFrequency 2.4GHz
+param **.wlan[*].radio.bandwidth 20MHz
+param *.area1AP1.wlan[*].mgmt.ssid "\"rpi-network\""
+param *.pi2Bs[0..24].wlan[*].agent.default_ssid "\"rpi-network\""
+param *.pi3Bs[0..24].wlan[*].agent.default_ssid "\"rpi-network\""
+param *.pi2Bs[*].wlan[*].macType "\"Ieee80211Mac\""
+param *.pi3Bs[*].wlan[*].macType "\"Ieee80211Mac\""
+param *.pi3Bs[*].mobilityType "\"StationaryMobility\""
+param *.pi3Bs[*].mobility.constraintAreaMinX 300m
+param *.pi3Bs[*].mobility.constraintAreaMinY 400m
+param *.pi3Bs[*].mobility.constraintAreaMinZ 0m
+param *.pi3Bs[*].mobility.constraintAreaMaxX 350m
+param *.pi3Bs[*].mobility.constraintAreaMaxY 450m
+param *.pi3Bs[*].mobility.constraintAreaMaxZ 0m
+param *.pi2Bs[*].mobilityType "\"StationaryMobility\""
+param *.pi2Bs[*].mobility.constraintAreaMinX 350m
+param *.pi2Bs[*].mobility.constraintAreaMinY 400m
+param *.pi2Bs[*].mobility.constraintAreaMinZ 0m
+param *.pi2Bs[*].mobility.constraintAreaMaxX 400m
+param *.pi2Bs[*].mobility.constraintAreaMaxY 450m
+param *.pi2Bs[*].mobility.constraintAreaMaxZ 0m
+param *.pi2Bs[*].networkLayer.arpType "\"GlobalARP\""
+param *.pi3Bs[*].networkLayer.arpType "\"GlobalARP\""
+param *.cloudNodes[*].networkLayer.arpType "\"GlobalARP\""
+param *.transitNodes[*].networkLayer.arpType "\"GlobalARP\""
+param *.albacore5.networkLayer.arpType "\"GlobalARP\""
+param *.pi3Bs[*].hasTcp true
+param *.pi2Bs[*].hasTcp true
+param *.cloudNodes[*].hasTcp true
+param *.transitNodes[*].hasTcp true
+param *.pi3Bs[*].tcpType "\"TCP\""
+param *.pi2Bs[*].tcpType "\"TCP\""
+param *.cloudNodes[*].tcpType "\"TCP\""
+param *.transitNodes[*].tcpType "\"TCP\""
+param *.hasGlobalSupervisor false
+param *.ackersEnabled false
+param *.cloudNodes[*].hasAcker false
+param *.cloudNodes[*].ackerAddress "\"10.0.2.1\""
+param *.transitNodes[*].hasAcker false
+param *.transitNodes[*].ackerAddress "\"10.0.2.1\""
+param *.pi3Bs[*].ackerAddress "\"10.0.2.1\""
+param *.pi2Bs[*].ackerAddress "\"10.0.2.1\""
+param *.pi2Bs[*].networkPowerConsumer.offPowerConsumption 0W
+param *.pi2Bs[*].networkPowerConsumer.sleepPowerConsumption 899mW
+param *.pi2Bs[*].networkPowerConsumer.switchingPowerConsumption "uniform(10mW, 100mW)"
+param *.pi2Bs[*].networkPowerConsumer.receiverIdlePowerConsumption 899mW
+param *.pi2Bs[*].networkPowerConsumer.receiverReceivingPowerConsumption "516.16mW + this.receiverIdlePowerConsumption"
+param *.pi2Bs[*].networkPowerConsumer.transmitterIdlePowerConsumption 899mW
+param *.pi2Bs[*].networkPowerConsumer.transmitterTransmittingPowerConsumption "7906.4mW + this.receiverIdlePowerConsumption"
+param *.pi2Bs[*].cpuPowerConsumer.cpuPowerConsumptionScalar 0.409
+param *.pi2Bs[*].cpuPowerConsumer.idlePowerConsumption "uniform(0mW, 100mW)"
+param *.pi2Bs[*].cpuPowerConsumer.cpuBusyUtilisation 0.95
+param *.pi2Bs[*].cpuPowerConsumer.cpuIdleUtilisation 0.05
+param *.pi3Bs[*].networkPowerConsumer.offPowerConsumption 0W
+param *.pi3Bs[*].networkPowerConsumer.sleepPowerConsumption 764.5mW
+param *.pi3Bs[*].networkPowerConsumer.switchingPowerConsumption "uniform(10mW, 100mW)"
+param *.pi3Bs[*].networkPowerConsumer.receiverIdlePowerConsumption 764.5mW
+param *.pi3Bs[*].networkPowerConsumer.receiverReceivingPowerConsumption "57.6mW + this.receiverIdlePowerConsumption"
+param *.pi3Bs[*].networkPowerConsumer.transmitterIdlePowerConsumption 764.5mW
+param *.pi3Bs[*].networkPowerConsumer.transmitterTransmittingPowerConsumption "-60.069mW + this.receiverIdlePowerConsumption"
+param *.pi3Bs[*].cpuPowerConsumer.cpuPowerConsumptionScalar 0.6191
+param *.pi3Bs[*].cpuPowerConsumer.idlePowerConsumption "uniform(0mW, 100mW)"
+param *.pi3Bs[*].cpuPowerConsumer.cpuBusyUtilisation 0.95
+param *.pi3Bs[*].cpuPowerConsumer.cpuIdleUtilisation 0.05
+param *.pi2Bs[*].energyStore.nominalCapacity 1080J
+param *.pi2Bs[*].energyStore.initialCapacity 1080J
+param *.pi2Bs[*].energyStore.idlePowerConsumption 1316mW
+param *.pi3Bs[*].energyStore.nominalCapacity 1080J
+param *.pi3Bs[*].energyStore.initialCapacity 1080J
+param *.pi3Bs[*].energyStore.idlePowerConsumption 1488mW
+param *.edgeLinkCostPerGB 0.0
+param *.transitLinkCostPerGB 0.08
+param *.cloudLinkCostPerGB 0.20
+param *.configurator.config "xmldoc(\"../src/configs/ec_sim_mirror.xml\")"
+param *.configurator.dumpAddresses true
+param *.configurator.dumpTopology true
+param *.configurator.dumpLinks true
+param *.configurator.dumpRoutes true
+param *.cloudNodes[*].supervisor.joinMulticastGroup false
+param *.transitNodes[*].supervisor.joinMulticastGroup false
+param *.cloudAddress "\"10.0.3.1\""
+param *.visualizer.interfaceTableVisualizer.displayInterfaceTables true
+param *.visualizer.interfaceTableVisualizer.nodeFilter "\"not (*switch* or *Switch* or *AP*)\""
+param *.visualizer.mediumVisualizer.displayCommunicationRanges true
+param **.numPiModel3Bs 9
+param **.numPiModel2Bs 0
+param **.numTransitNodes 4
+param **.numCloudNodes 1
+param *.eToCDelayMean 1ms
+param *.eToCDatarate 100Mbps
+param *.pi3Bs[0].fixedSourceEventRate 10
+param *.pi3Bs[1].fixedSourceEventRate 10
+param *.pi3Bs[2].fixedSourceEventRate 10
+param *.pi3Bs[3].fixedSourceEventRate 10
+param *.pi3Bs[4].fixedSourceEventRate 10
+param *.pi3Bs[5].fixedSourceEventRate 10
+param *.pi3Bs[6].fixedSourceEventRate 0
+param *.pi3Bs[7].fixedSourceEventRate 0
+param *.pi3Bs[8].fixedSourceEventRate 0
+param **.si_A0.slaLatency 0.120s
+param **.si_B0.slaLatency 0.160s
+param **.si_C0.slaLatency 0.250s
+param *.taskbuilder.tcpOptimizerPort 0
+param *.taskbuilder.tcpReportPort 0
+param *.taskbuilder.dspTopologyFile "\"../src/configs/experiments/final/topology.txt\""
+
+scalar SimpleEdgeCloudEnvironment.pi3Bs[8].preAgg_A8 linkCost:last 0
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+scalar SimpleEdgeCloudEnvironment.pi3Bs[9].preAgg_B9 linkCost:last 0
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+scalar SimpleEdgeCloudEnvironment.pi3Bs[10].preAgg_C10 linkCost:last 0
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+scalar SimpleEdgeCloudEnvironment.transitNodes[0].agg_A0 linkCost:last 3.28e-06
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+scalar SimpleEdgeCloudEnvironment.transitNodes[1].agg_B1 linkCost:last 0.00043678
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+scalar SimpleEdgeCloudEnvironment.transitNodes[2].agg_C2 linkCost:last 0.00029974
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+scalar SimpleEdgeCloudEnvironment.transitNodes[3].agg_A_r13 linkCost:last 0.00098636
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+scalar SimpleEdgeCloudEnvironment.transitNodes[3].agg_B_r13 linkCost:last 0.00015736
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+scalar SimpleEdgeCloudEnvironment.transitNodes[4].agg_A_r24 linkCost:last 0
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+scalar SimpleEdgeCloudEnvironment.transitNodes[5].agg_B_r25 linkCost:last 0.00017047
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+scalar SimpleEdgeCloudEnvironment.cloudNodes[0].si_A0 e2eP99:last 0.088307147778
+attr source e2eP99
+attr title "E2E 99th Percentile Latency, last"
+attr unit s
+scalar SimpleEdgeCloudEnvironment.cloudNodes[0].si_A0 linkCost:last 0.0024741
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+statistic SimpleEdgeCloudEnvironment.cloudNodes[0].si_A0 endToEndDelay:stats
+field count 98096
+field mean 0.062576285083778
+field stddev 0.013365335562465
+field min 0.024765292076
+field max 0.124657046768
+field sum 6138.4832615783
+field sqrsum 401.64640369735
+attr interpolationmode sample-hold
+attr source messageAge(receivedStreamingMsgs)
+attr title "end-to-end delay, stats"
+attr unit s
+scalar SimpleEdgeCloudEnvironment.cloudNodes[0].si_B0 e2eP99:last 1.757724291692
+attr source e2eP99
+attr title "E2E 99th Percentile Latency, last"
+attr unit s
+scalar SimpleEdgeCloudEnvironment.cloudNodes[0].si_B0 linkCost:last 0.001911475
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+statistic SimpleEdgeCloudEnvironment.cloudNodes[0].si_B0 endToEndDelay:stats
+field count 75593
+field mean 0.17558847065407
+field stddev 0.25479365184601
+field min 0.036819598846
+field max 2.795240977658
+field sum 13273.259262153
+field sqrsum 7238.0491955858
+attr interpolationmode sample-hold
+attr source messageAge(receivedStreamingMsgs)
+attr title "end-to-end delay, stats"
+attr unit s
+scalar SimpleEdgeCloudEnvironment.cloudNodes[0].si_C0 e2eP99:last 0.521905881242
+attr source e2eP99
+attr title "E2E 99th Percentile Latency, last"
+attr unit s
+scalar SimpleEdgeCloudEnvironment.cloudNodes[0].si_C0 linkCost:last 0.000749275
+attr source linkCost
+attr title "Link Cost, last"
+attr unit USD
+statistic SimpleEdgeCloudEnvironment.cloudNodes[0].si_C0 endToEndDelay:stats
+field count 29398
+field mean 0.38614638349162
+field stddev 0.065892376581422
+field min 0.215406758691
+field max 0.548072042316
+field sum 11351.931381887
+field sqrsum 4511.1432989162
+attr interpolationmode sample-hold
+attr source messageAge(receivedStreamingMsgs)
+attr title "end-to-end delay, stats"
+attr unit s
+

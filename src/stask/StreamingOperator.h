@@ -55,6 +55,8 @@ protected:
     virtual double getSelectivityRatio();
     virtual double getSelectivityWindowLength();
     virtual double getProductivityRatio();
+public:
+    double getCurrentLinkCostUSD() const { return (totalBytesForwarded / 1e9) * costPerGB; }
 };
 
 } /* namespace ecsnetpp */

@@ -19,9 +19,12 @@ USERIF_LIBS = $(ALL_ENV_LIBS) # that is, $(TKENV_LIBS) $(QTENV_LIBS) $(CMDENV_LI
 INCLUDE_PATH = -I/usr/include
 all:
 	$(MAKE) -C src
+	rm -f ECSNeTpp
+	ln -s out/clang-release/src/ECSNeTpp ECSNeTpp
 
 clean:
 	$(MAKE) -C src clean
+	rm -f ECSNeTpp
 # Additional object and library files to link with
 EXTRA_OBJS =
 
@@ -86,7 +89,7 @@ endif
 #------------------------------------------------------------------------------
 
 # Main target
-all: $(TARGET_DIR)/$(TARGET)
+# all: $(TARGET_DIR)/$(TARGET)
 
 $(TARGET_DIR)/% :: $O/%
 	@mkdir -p $(TARGET_DIR)

@@ -29,7 +29,7 @@ void FixedSourceEventRateDistribution::initialize() {
 }
 
 double FixedSourceEventRateDistribution::getMessageDelay() {
-    return messageDelay;
+    return 1.0 / getAncestorPar("fixedSourceEventRate").doubleValue();
 }
 
 } //namespace

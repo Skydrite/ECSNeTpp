@@ -1,0 +1,24 @@
+#!/bin/sh
+# Runs the online scenario O-EU-Spike-AggNet (EU load spike, AggNet plan).
+# Start SLAG first (it connects to ports 9998/9999).
+cd "$(dirname "$0")/.."   # run from simulations/
+
+SIM=../ECSNeTpp
+ARGS="-u Cmdenv -n .:../../ecsnetpp:../../inet-3.6.5/src:../src"
+INI=../src/configs/experiments/final/omnetpp.ini
+
+run_seq() {
+    LABEL=$1; CFG=$2; STEP=$3
+    echo "################################################################"
+    echo "### [$STEP/1] EXPERIMENT: $LABEL   (config: $CFG)"
+    echo "### start $(date +%H:%M:%S) — make sure the optimizer is serving '$LABEL'"
+    echo "################################################################"
+    $SIM $ARGS -f $INI -c $CFG
+    python3 parse_results.py --ini $INI
+    echo "### [$STEP/1] $LABEL finished $(date +%H:%M:%S)"
+    echo
+}
+
+echo "### SPIKE ONLINE RUN started $(date +%H:%M:%S) — optimizer must be live on 9999/9998 ###"; echo
+run_seq aggnet_eu_spike O-EU-Spike-AggNet 1
+echo "### SPIKE ONLINE EXPERIMENT DONE $(date +%H:%M:%S). Report -> .../final/results/reports/ ###"

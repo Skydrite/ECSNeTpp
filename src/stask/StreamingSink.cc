@@ -30,7 +30,24 @@ void StreamingSink::initialize() {
     myCpuCoreScheduler = check_and_cast<ICpuCoreScheduler *>(submodule);
     ackersEnabled = getAncestorPar("ackersEnabled").boolValue();
     perCoreFreq = getAncestorPar("perCoreFreq").doubleValue();
-    slaLatency = getAncestorPar("slaLatency").doubleValue();
+    // Prefer the sink's own slaLatency (per-sink SLA within one cloud node). When unset
+    // (-1s sentinel) fall back to the nearest ANCESTOR declaring slaLatency (e.g. the parent
+    // CloudNodeA) — legacy per-cloud-node behaviour. We walk parents explicitly instead of
+    // getAncestorPar() because, now that the sink itself declares slaLatency, getAncestorPar
+    // resolves to the sink's own parameter rather than the cloud node's.
+    double ownSla = par("slaLatency").doubleValue();
+    if (ownSla > 0) {
+        slaLatency = ownSla;
+    } else {
+        slaLatency = 0.1; // safe default if no ancestor declares it
+        for (cModule* anc = getParentModule(); anc != nullptr; anc = anc->getParentModule()) {
+            if (anc->hasPar("slaLatency")) {
+                double ancSla = anc->par("slaLatency").doubleValue();
+                if (ancSla > 0) slaLatency = ancSla;
+                break;
+            }
+        }
+    }
 //    if (isProcessingDelayInCpuCycles) {
 //        cyclesPerEvent = par("cyclesPerEvent").doubleValue();
 //    } else {
@@ -52,6 +69,7 @@ void StreamingSink::initialize() {
     }
     EV << getFullPath() << ": link costPerGB = " << costPerGB << " USD/GB" << endl;
 
+    WINDOW_INTERVAL_S = par("reportWindowInterval").doubleValue();
     windowTimerMsg = new cMessage("windowTimer");
     scheduleAt(simTime() + WINDOW_INTERVAL_S, windowTimerMsg);
 }
@@ -61,8 +79,15 @@ void StreamingSink::handleMessage(cMessage *msg) {
         simtime_t windowStart = simTime() - WINDOW_INTERVAL_S;
 
         // --- per-hop bottleneck thresholds ---
+        // NETWORK_THRESHOLD_FACTOR: linkMean > fraction of the hop's SLA fair share.
+        // COMPUTE_THRESHOLD_FACTOR: procMean > fraction of the same fair share.
+        //   Set lower than the network factor because the CPU model produces
+        //   tighter-bounded contention scaling (FCFS M/G/1) — compute saturation
+        //   shows up at lower absolute ms than link congestion.
+        // COMPUTE_QUEUE_THRESHOLD: fallback signal for compute (CPU queue depth).
         static constexpr double NETWORK_THRESHOLD_FACTOR  = 0.5;
-        static constexpr int    COMPUTE_QUEUE_THRESHOLD   = 5;
+        static constexpr double COMPUTE_THRESHOLD_FACTOR  = 0.3;
+        static constexpr int    COMPUTE_QUEUE_THRESHOLD   = 2;
 
         int totalEvents = 0;
         for (auto& kv : pathStats) totalEvents += (int)kv.second.e2eLatencies.size();
@@ -99,6 +124,15 @@ void StreamingSink::handleMessage(cMessage *msg) {
             // key = device short name (e.g. "transitNodes[0]"), value = (sum_ms, count)
             std::map<std::string, std::pair<double,int>> devLinkAccum;
 
+            // Track which paths had events in THIS window so the aggregation
+            // below only considers them. Without this, paths whose routing
+            // changed (e.g. after RE_ROUTE or SPLIT_LOAD) retain a stale
+            // prevP99 from their last active window — and that stale value
+            // dominates max(prevP99), making the window_summary p99 look
+            // frozen at the breach peak even after the system has recovered.
+            std::vector<PathWindowStats*> activePathsThisWindow;
+            int windowSlaViolations = 0;
+
             // Build paths array
             std::ostringstream pathsArr;
             pathsArr << std::fixed << std::setprecision(3);
@@ -108,6 +142,7 @@ void StreamingSink::handleMessage(cMessage *msg) {
                 PathWindowStats& ps = kv.second;
                 int n = (int)ps.e2eLatencies.size();
                 if (n == 0) continue;
+                activePathsThisWindow.push_back(&ps);
 
                 std::vector<double> sortedE2e = ps.e2eLatencies;
                 std::sort(sortedE2e.begin(), sortedE2e.end());
@@ -162,13 +197,27 @@ void StreamingSink::handleMessage(cMessage *msg) {
                     devLinkAccum[toDev].second += 1;
 
                     double fairShareMs = (slaLatency * 1000.0) / ps.maxHops;
-                    bool networkBad = linkMean  > fairShareMs * NETWORK_THRESHOLD_FACTOR;
-                    bool computeBad = queueMean >= COMPUTE_QUEUE_THRESHOLD;
+                    double netBudgetMs  = fairShareMs * NETWORK_THRESHOLD_FACTOR;
+                    double procBudgetMs = fairShareMs * COMPUTE_THRESHOLD_FACTOR;
+                    bool networkBad = linkMean  > netBudgetMs;
+                    // Use procMean as the primary compute signal — it already
+                    // includes CPU-side queueing wait (CPUCore stamps procMs as
+                    // simTime() - operatorIngressTime when processing completes,
+                    // which scales with queue depth at insertion).
+                    bool computeBad = procMean > procBudgetMs
+                                   || queueMean >= COMPUTE_QUEUE_THRESHOLD;
                     const char* bottleneck;
-                    if      ( networkBad &&  computeBad) bottleneck = "BOTH";
-                    else if ( networkBad && !computeBad) bottleneck = "NETWORK";
-                    else if (!networkBad &&  computeBad) bottleneck = "COMPUTE";
-                    else                                  bottleneck = "OK";
+                    if (networkBad && computeBad) {
+                        // Tie-break: report whichever contribution dominates
+                        // (more than 20% larger than the other). If they're
+                        // similar, report BOTH so the optimizer knows both
+                        // signals are elevated.
+                        if      (procMean > linkMean * 1.2) bottleneck = "COMPUTE";
+                        else if (linkMean > procMean * 1.2) bottleneck = "NETWORK";
+                        else                                 bottleneck = "BOTH";
+                    } else if (networkBad) bottleneck = "NETWORK";
+                    else if   (computeBad) bottleneck = "COMPUTE";
+                    else                   bottleneck = "OK";
 
                     if (!firstHop) pathsArr << ",";
                     firstHop = false;
@@ -185,6 +234,10 @@ void StreamingSink::handleMessage(cMessage *msg) {
                     pathsArr << "}";
                 }
                 pathsArr << "]}";  // close hops array and path object
+
+                // count SLA violations before clearing
+                for (double e2e : ps.e2eLatencies)
+                    if (e2e > slaLatency) windowSlaViolations++;
 
                 // reset per-path window data (preserve prevP99)
                 ps.e2eLatencies.clear();
@@ -213,6 +266,45 @@ void StreamingSink::handleMessage(cMessage *msg) {
 
             if (reportEmitter) reportEmitter(oss.str());
             else std::cout << oss.str() << "\n";
+
+            // Notify ECSBuilder with structured data for WINDOW_SUMMARY.
+            if (windowSummaryCallback) {
+                WindowSummaryData wd;
+                wd.sinkName = mySTaskCategory;
+                wd.events   = totalEvents;
+                // worst P99 across paths that had events THIS window only.
+                // Using the full pathStats map would surface stale prevP99
+                // values from paths that became dormant after routing changes.
+                for (auto* ps : activePathsThisWindow) {
+                    if (ps->prevP99 > wd.p99_s) wd.p99_s = ps->prevP99;
+                }
+                wd.budgetPct = (slaLatency > 0) ? (wd.p99_s / slaLatency * 100.0) : 0.0;
+                if      (wd.p99_s > slaLatency) wd.status = "BREACH";
+                else if (wd.budgetPct >= 90.0)  wd.status = "WARN";
+                wd.slaViolations = windowSlaViolations;
+                // Collect all operator categories seen on any path to this sink.
+                // Path key format: "src@dev:op1@dev:op2@dev:..." — skip index 0 (source);
+                // strip "@device" suffix from each hop to get the bare category name.
+                for (auto& kv : pathStats) {
+                    std::string remaining = kv.first;
+                    bool first = true;
+                    size_t pos = 0;
+                    while ((pos = remaining.find(':')) != std::string::npos) {
+                        std::string tok = remaining.substr(0, pos);
+                        remaining = remaining.substr(pos + 1);
+                        if (!first) {
+                            size_t at = tok.find('@');
+                            wd.upstreamOperators.insert(at != std::string::npos ? tok.substr(0, at) : tok);
+                        }
+                        first = false;
+                    }
+                    if (!first && !remaining.empty()) {
+                        size_t at = remaining.find('@');
+                        wd.upstreamOperators.insert(at != std::string::npos ? remaining.substr(0, at) : remaining);
+                    }
+                }
+                windowSummaryCallback(wd, simTime().dbl(), windowStart.dbl());
+            }
         } else {
             // Emit a minimal JSON heartbeat for zero-event windows
             std::ostringstream hb;
@@ -225,6 +317,13 @@ void StreamingSink::handleMessage(cMessage *msg) {
                << ",\"paths\":[]}";
             if (reportEmitter) reportEmitter(hb.str());
             else std::cout << hb.str() << "\n";
+
+            // Zero-event window: still notify so the window count stays in sync.
+            if (windowSummaryCallback) {
+                WindowSummaryData wd;
+                wd.sinkName = mySTaskCategory;  // events=0, p99=0, status="OK" — defaults
+                windowSummaryCallback(wd, simTime().dbl(), windowStart.dbl());
+            }
         }
 
         scheduleAt(simTime() + WINDOW_INTERVAL_S, windowTimerMsg);
@@ -248,7 +347,12 @@ void StreamingSink::handleMessage(cMessage *msg) {
         emit(processingTimeSignal, _processingDelay);
         emit(latencySignal, _networkDelay + _processingDelay);
         double e2e = (simTime() - pk->getCreationTime()).dbl();
-        e2eLatencies.push_back(e2e);
+        // Filter warmup-period events from the whole-run e2eLatencies vector
+        // used by finish() to compute the run's reported P99. Per-path window
+        // stats below are unfiltered: the first sub-warmup window will show
+        // an inflated BREACH which the plotter / parser is expected to drop.
+        if (simTime() >= getSimulation()->getWarmupPeriod())
+            e2eLatencies.push_back(e2e);
 
         // Accumulate into per-path stats
         PathWindowStats& ps = pathStats[pathKey];
